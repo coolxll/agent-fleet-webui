@@ -229,3 +229,61 @@ def test_load_all_logs_warning_on_broken_yaml(tmp_path, caplog):
     assert [h.name for h in hosts] == ["survivor"]
     assert any("failed to load inventory file" in r.message for r in caplog.records)
 
+
+def test_sqlite_controller_recognized_and_prunes_phantom_without_file_entry(fleet_db):
+    """Existing SQLite controller host (e.g. macbook-air) is recognized even when inventory files omit it."""
+    from agent_fleet import models
+    from agent_fleet.services.inventory_sync import add_local_runtime
+    import agent_fleet.services.inventory_sync as mod
+
+    settings = fleet_db
+    with session_scope() as s:
+        mac = models.Host(
+            id=models.new_id(),
+            name="macbook-air",
+            inventory_source="project-yaml",
+            tags={"role": "controller"},
+        )
+        s.add(mac)
+        s.flush()
+        s.add(
+            models.Runtime(
+                id=models.new_id(),
+                host_id=mac.id,
+                key="native",
+                kind="macos",
+                transport="local",
+            )
+        )
+        phantom = models.Host(
+            id=models.new_id(),
+            name="local-controller",
+            inventory_source="local",
+            group="controller",
+        )
+        s.add(phantom)
+        s.flush()
+        s.add(
+            models.Runtime(
+                id=models.new_id(),
+                host_id=phantom.id,
+                key="native",
+                kind="macos",
+                transport="local",
+            )
+        )
+        s.commit()
+
+    orig = mod.load_all
+    try:
+        mod.load_all = lambda s: []
+        controller_name = add_local_runtime(settings)
+        assert controller_name == "macbook-air"
+    finally:
+        mod.load_all = orig
+
+    with session_scope() as s:
+        host_names = {h.name for h in s.execute(select(models.Host)).scalars().all()}
+        assert host_names == {"macbook-air"}
+
+

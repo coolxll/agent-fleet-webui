@@ -6,7 +6,9 @@ from sqlalchemy import delete, select
 
 from agent_fleet import models
 from agent_fleet.db import session_scope
+from agent_fleet.herdr_models import HerdrObservation
 from agent_fleet.inventory import load_all
+from agent_fleet.paseo_models import PaseoObservation
 
 
 def _kind_hint(name: str, hint: str) -> str:
@@ -30,7 +32,24 @@ def _is_controller_host(name: str, tags: dict | None, group: str | None, setting
     return False
 
 
-def _find_controller_host_name(settings, hosts_list=None) -> str:
+def _find_db_controller_host_name(s) -> str | None:
+    """Find an existing non-phantom controller host already stored in SQLite."""
+    rows = s.execute(
+        select(models.Host)
+        .where(models.Host.inventory_source != "local")
+        .order_by(models.Host.created_at)
+    ).scalars().all()
+    for row in rows:
+        if (isinstance(row.tags, dict) and row.tags.get("role") == "controller") or row.group == "controller":
+            return row.name
+    for row in rows:
+        for rt in row.runtimes or []:
+            if rt.key == "native" and rt.transport == "local":
+                return row.name
+    return None
+
+
+def _find_controller_host_name(settings, hosts_list=None, session=None) -> str:
     """Find the host name that acts as the local controller."""
     if hosts_list is None:
         try:
@@ -41,11 +60,24 @@ def _find_controller_host_name(settings, hosts_list=None) -> str:
     for h in hosts_list:
         if (isinstance(h.tags, dict) and h.tags.get("role") == "controller") or h.group == "controller":
             return h.name
-    # 2. Any inventory host matching local_host_label
+    # 2. Any existing non-phantom SQLite host acting as controller (tagged or local transport)
+    if session is not None:
+        db_controller = _find_db_controller_host_name(session)
+        if db_controller:
+            return db_controller
+    else:
+        try:
+            with session_scope() as s:
+                db_controller = _find_db_controller_host_name(s)
+                if db_controller:
+                    return db_controller
+        except Exception:
+            pass
+    # 3. Any inventory host matching local_host_label
     for h in hosts_list:
         if h.name == settings.local_host_label:
             return h.name
-    # 3. Default fallback
+    # 4. Default fallback
     return settings.local_host_label
 
 
@@ -69,8 +101,11 @@ def _cleanup_phantom_local_hosts(s, active_controller_name: str) -> int:
                     )
                 )
             )
+            s.execute(delete(models.AgentInstallation).where(models.AgentInstallation.runtime_id == rt.id))
             s.execute(delete(models.Snapshot).where(models.Snapshot.runtime_id == rt.id))
             s.execute(delete(models.ScanTask).where(models.ScanTask.runtime_id == rt.id))
+            s.execute(delete(HerdrObservation).where(HerdrObservation.runtime_id == rt.id))
+            s.execute(delete(PaseoObservation).where(PaseoObservation.runtime_id == rt.id))
             s.delete(rt)
         s.delete(phantom)
         removed += 1
@@ -80,9 +115,9 @@ def _cleanup_phantom_local_hosts(s, active_controller_name: str) -> int:
 def sync_inventory(settings, force: bool = False) -> dict:
     """Upsert hosts/runtimes from all inventory sources. Non-destructive."""
     hosts = load_all(settings)
-    controller_name = _find_controller_host_name(settings, hosts)
     created_hosts = created_runtimes = updated = 0
     with session_scope() as s:
+        controller_name = _find_controller_host_name(settings, hosts, session=s)
         for h in hosts:
             row = s.execute(select(models.Host).where(models.Host.name == h.name)).scalar_one_or_none()
             if row is None:
@@ -206,8 +241,8 @@ def add_local_runtime(settings):
     """Ensure the controller machine has a runtime row."""
     import socket
 
-    controller_name = _find_controller_host_name(settings)
     with session_scope() as s:
+        controller_name = _find_controller_host_name(settings, session=s)
         row = s.execute(select(models.Host).where(models.Host.name == controller_name)).scalar_one_or_none()
         if row is None:
             row = models.Host(
