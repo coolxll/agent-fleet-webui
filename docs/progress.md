@@ -140,7 +140,7 @@ Agent count is now 7, all with config parsing.
 
 The fleet is now declaratively scoped in inventory with an exclude
 list. Hosts that used to leak in from SSH config (`vps-01`, `vps-02`,
-`edge-01`, `nas-01`, `backup-01`, etc.) are excluded outright and their rows were removed
+`edge-01`, `storage-01`, `backup-01`, etc.) are excluded outright and their rows were removed
 from the database - the earlier host-level disable flag is kept for ad-hoc
 exclusion from the UI, but the config is the source of truth.
 

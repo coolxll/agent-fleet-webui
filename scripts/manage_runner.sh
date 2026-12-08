@@ -79,7 +79,7 @@ if db_path and db_path.is_file():
                     max_val = 1
 
             cfg["hosts"][h_name] = {
-                "user": user or "lynn",
+                "user": user or "devuser",
                 "proxy": proxy or "",
                 "labels": labels or ["self-hosted", "Linux", "X64", h_name],
                 "max_runners": max_val,
@@ -152,7 +152,7 @@ get_host_profile() {
 host = argv[0]
 h = cfg.get("hosts", {}).get(host, {})
 proxy = h.get("proxy", "")
-user = h.get("user", "lynn")
+user = h.get("user", "devuser")
 labels = ",".join(h.get("labels", ["self-hosted", "Linux", "X64", host]))
 max_runners = int(h.get("max_runners", 1))
 print(f"{proxy}|{user}|{labels}|{max_runners}")

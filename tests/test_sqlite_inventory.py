@@ -575,7 +575,7 @@ def test_seed_subsequent_runs_do_not_resurrect_deleted_or_duplicate(fleet_db, mo
 
 
 def test_no_hardcoded_ssh_user_default(client):
-    """Verify that omitting ssh_user does not default to 'lynn' in API or models."""
+    """Verify that omitting ssh_user does not populate a hardcoded default username in API or models."""
     test_node = "test-no-default-user"
     sqlite_inventory.delete_host(test_node)
 
@@ -590,12 +590,10 @@ def test_no_hardcoded_ssh_user_default(client):
     assert res.status_code == 200
     host_data = res.json()["host"]
     assert host_data["ssh_user"] in ("", None)
-    assert host_data["ssh_user"] != "lynn"
 
     # 2. Get host check
     fetched = sqlite_inventory.get_host(test_node)
     assert fetched["ssh_user"] in ("", None)
-    assert fetched["ssh_user"] != "lynn"
 
     # 3. Model check in database
     with session_scope() as s:

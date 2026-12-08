@@ -364,9 +364,9 @@ def test_strip_claude_code_stderr():
 def test_strip_codex_ide_setup_prompt():
     raw = (
         "# Context from my IDE setup:\n"
-        "- Active file: /Users/lynn/project/src/main.py\n"
+        "- Active file: /Users/alice/project/src/main.py\n"
         "- Selection: lines 10-25\n"
-        "- Workspace root: /Users/lynn/project\n\n"
+        "- Workspace root: /Users/alice/project\n\n"
         "my request for codex:\n"
         "Add input validation to this function."
     )

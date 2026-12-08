@@ -23,7 +23,7 @@ def test_operation_record_and_get(fleet_db):
         operation_type="agent_upgrade",
         target_type="runtime",
         target_id="rt-test-123",
-        target_name="corp172:claude",
+        target_name="linux-srv-01:claude",
         status="accepted",
         requested_by="admin",
         details={"version": "1.0.0", "target_version": "1.1.0"},
@@ -33,7 +33,7 @@ def test_operation_record_and_get(fleet_db):
     assert op["operation_type"] == "agent_upgrade"
     assert op["target_type"] == "runtime"
     assert op["target_id"] == "rt-test-123"
-    assert op["target_name"] == "corp172:claude"
+    assert op["target_name"] == "linux-srv-01:claude"
     assert op["status"] == "accepted"
     assert op["requested_by"] == "admin"
     assert op["started_at"] is not None

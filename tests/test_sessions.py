@@ -79,8 +79,8 @@ def test_generate_resume_command():
         session_key="codex-5678",
         project_path="",
     )
-    cmd_codex = session_service.generate_resume_command(s_codex, "x13", "ssh")
-    assert cmd_codex == 'ssh -t x13 "codex resume codex-5678"'
+    cmd_codex = session_service.generate_resume_command(s_codex, "linux-srv-02", "ssh")
+    assert cmd_codex == 'ssh -t linux-srv-02 "codex resume codex-5678"'
 
 
 def test_parse_claude_transcript():
@@ -337,10 +337,10 @@ def test_resume_commands_all_agents():
         sess = models.Session(
             agent_id=agent,
             session_key="test-key",
-            project_path="/Users/lynn/test",
+            project_path="/Users/alice/test",
         )
         local_cmd = session_service.generate_resume_command(sess, "macbook-air", "local")
-        assert f"cd '/Users/lynn/test' && {agent}" in local_cmd
+        assert f"cd '/Users/alice/test' && {agent}" in local_cmd
         assert "test-key" in local_cmd
 
         remote_cmd = session_service.generate_resume_command(sess, "remote-server", "ssh")
@@ -493,8 +493,8 @@ def test_clean_transcript_text_removes_xml():
 
 
 def test_extract_project_from_slug():
-    assert session_service.extract_project_from_slug("Users-lynn-workspace-projects-agent-fleet-webui") == "agent-fleet-webui"
-    assert session_service.extract_project_from_slug("Users-lynn-workspace-scratch-computer-playground") == "computer-playground"
+    assert session_service.extract_project_from_slug("Users-alice-workspace-projects-agent-fleet-webui") == "agent-fleet-webui"
+    assert session_service.extract_project_from_slug("Users-alice-workspace-scratch-computer-playground") == "computer-playground"
     assert session_service.extract_project_from_slug("projects-activate-typora") == "activate-typora"
     assert session_service.extract_project_from_slug("home-dev-workspace-projects-deep-learning-tool") == "deep-learning-tool"
     assert session_service.extract_project_from_slug("home-dev-workspace-my-repo") == "my-repo"
@@ -517,10 +517,10 @@ def test_is_generic_name_and_path():
     assert session_service.is_generic_name("") is True
     assert session_service.is_generic_name(None) is True
 
-    assert session_service.is_generic_path("/Users/lynn/workspace") is True
-    assert session_service.is_generic_path("/Users/lynn/workspace/projects") is True
+    assert session_service.is_generic_path("/Users/alice/workspace") is True
+    assert session_service.is_generic_path("/Users/alice/workspace/projects") is True
     assert session_service.is_generic_path("/home/dev/scratch") is True
-    assert session_service.is_generic_path("/Users/lynn/workspace/projects/agent-fleet-webui") is False
+    assert session_service.is_generic_path("/Users/alice/workspace/projects/agent-fleet-webui") is False
     assert session_service.is_generic_path(None) is True
 
 
@@ -636,7 +636,7 @@ def test_detect_codex_project_from_rollout(tmp_path):
     ]
     rollout_file.write_text("\n".join(rollout_lines), encoding="utf-8")
 
-    name, path = session_service.detect_codex_project_from_rollout(str(rollout_file), base_cwd="/Users/lynn/workspace")
+    name, path = session_service.detect_codex_project_from_rollout(str(rollout_file), base_cwd="/Users/alice/workspace")
     assert name == "ChatCodex"
     assert name != "codex-workspace"
 
@@ -648,13 +648,13 @@ def test_detect_codex_project_from_rollout(tmp_path):
             "payload": {
                 "type": "function_call",
                 "name": "apply_patch",
-                "arguments": "*** File: /Users/lynn/workspace/projects/beszel-ui/package.json\n...",
+                "arguments": "*** File: /Users/alice/workspace/projects/beszel-ui/package.json\n...",
             },
         }),
     ]
     rollout_file2.write_text("\n".join(rollout_lines2), encoding="utf-8")
 
-    name2, path2 = session_service.detect_codex_project_from_rollout(str(rollout_file2), base_cwd="/Users/lynn/workspace")
+    name2, path2 = session_service.detect_codex_project_from_rollout(str(rollout_file2), base_cwd="/Users/alice/workspace")
     assert name2 == "beszel-ui"
     assert name2 != "codex-workspace"
 

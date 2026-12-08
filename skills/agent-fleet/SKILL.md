@@ -32,8 +32,8 @@ Inspect which agents are installed on which machines, with versions, providers, 
 ```bash
 agent-fleet matrix
 agent-fleet matrix --agent codex
-agent-fleet matrix --host corp172-dev
-agent-fleet matrix --agent claude --host wujie
+agent-fleet matrix --host linux-srv-01
+agent-fleet matrix --agent claude --host workstation-01
 ```
 
 ### 2. Cross-Machine Config Diff (`compare`)
@@ -41,8 +41,8 @@ agent-fleet matrix --agent claude --host wujie
 Diff the same agent across two machines (`<host>` or `<host>/<runtime_key>` or `<runtime_id>`):
 
 ```bash
-agent-fleet compare local-controller corp172-dev --agent claude
-agent-fleet compare wujie r9kp/wsl --agent codex
+agent-fleet compare local-controller linux-srv-01 --agent claude
+agent-fleet compare workstation-01 workstation-02/wsl --agent codex
 ```
 
 Returns field-level `changes` (`added` / `removed` / `changed`) and `identical: true|false`.
@@ -64,7 +64,7 @@ Inspect cached Herdr and Paseo daemon health, versions, workspace/session counts
 
 ```bash
 agent-fleet daemons
-agent-fleet daemons --host corp172-dev
+agent-fleet daemons --host linux-srv-01
 ```
 
 ### 5. Task Board (`tasks`)
@@ -77,7 +77,7 @@ agent-fleet tasks list --status todo
 agent-fleet tasks create \
   --title "Fix auth refresh race" \
   --description "Reproduce and patch token refresh lock" \
-  --target-host corp172-dev \
+  --target-host linux-srv-01 \
   --agent codex \
   --project-path /workspace/my-repo
 ```

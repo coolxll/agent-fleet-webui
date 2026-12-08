@@ -48,14 +48,14 @@ def test_resolve_ssh_target_alias_precedence():
     """When both alias and address are present, resolve_ssh_target selects the alias."""
     # Both alias and IP
     assert (
-        resolve_ssh_target(ssh_host="172.20.0.10", ssh_alias="corp172", ssh_user="devuser")
-        == "devuser@corp172"
+        resolve_ssh_target(ssh_host="172.20.0.10", ssh_alias="linux-srv-01", ssh_user="devuser")
+        == "devuser@linux-srv-01"
     )
-    assert resolve_ssh_target(ssh_host="172.20.0.10", ssh_alias="corp172") == "corp172"
+    assert resolve_ssh_target(ssh_host="172.20.0.10", ssh_alias="linux-srv-01") == "linux-srv-01"
 
     # Only alias
-    assert resolve_ssh_target(ssh_alias="corp172", ssh_user="devuser") == "devuser@corp172"
-    assert resolve_ssh_target(ssh_alias="corp172") == "corp172"
+    assert resolve_ssh_target(ssh_alias="linux-srv-01", ssh_user="devuser") == "devuser@linux-srv-01"
+    assert resolve_ssh_target(ssh_alias="linux-srv-01") == "linux-srv-01"
 
     # Only address
     assert resolve_ssh_target(ssh_host="172.20.0.10", ssh_user="devuser") == "devuser@172.20.0.10"

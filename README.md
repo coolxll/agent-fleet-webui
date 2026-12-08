@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>English</b> •
-  <a href="README_ZH.md">简体中文</a>
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 Control plane for the AI coding agents installed across your machines:
@@ -258,7 +258,7 @@ servers and unsupported CLI schemas are shown as explicit statuses.
 The fleet supports declarative, multi-machine self-hosted runner orchestration driven by `config/runner_fleet.yaml` and `scripts/manage_runner.sh`:
 
 * **Outbound-only Security (Zero Inbound Port Exposure)**: Runners poll GitHub via HTTPS/WSS; machines need no public IPs and expose no open ports.
-* **Shared Proxy Egress**: Centralizes proxy routing (e.g. `runner-node-01` Tailscale SOCKS5 `100.64.0.1:1080` or LAN HTTP `192.168.1.100:8118`) across all runner nodes.
+* **Shared Proxy Egress**: Centralizes proxy routing (e.g. `runner-node-01` Tailscale SOCKS5 `100.64.0.1:1080` or LAN HTTP `192.0.2.10:8118`) across all runner nodes.
 * **Commands**:
   * `./scripts/manage_runner.sh overview`: Global cross-repository & cross-host status matrix.
   * `./scripts/manage_runner.sh sync`: Declaratively reconcile runners to match desired state.

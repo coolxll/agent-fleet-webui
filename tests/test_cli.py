@@ -20,7 +20,7 @@ def _seed_fleet():
     now = models.utcnow()
     with session_scope() as s:
         h1 = models.Host(name="mac-local", hostname="mac-local", enabled=True)
-        h2 = models.Host(name="corp172-dev", hostname="corp172-dev", enabled=True)
+        h2 = models.Host(name="linux-srv-01", hostname="linux-srv-01", enabled=True)
         h3 = models.Host(name="disabled-box", hostname="disabled-box", enabled=False)
         s.add_all([h1, h2, h3])
         s.flush()
@@ -30,7 +30,7 @@ def _seed_fleet():
             key="native",
             kind="macos",
             transport="local",
-            collect_user="lynn",
+            collect_user="alice",
             enabled=True,
             reachable=True,
             last_scan_at=now,
@@ -41,7 +41,7 @@ def _seed_fleet():
             key="native",
             kind="linux",
             transport="ssh",
-            ssh_alias="corp172-dev",
+            ssh_alias="linux-srv-01",
             collect_user="dev",
             enabled=True,
             reachable=True,
@@ -80,7 +80,7 @@ def _seed_fleet():
             detected=False,
             config_status="empty",
         )
-        # claude on corp172-dev (different model & version)
+        # claude on linux-srv-01 (different model & version)
         i3 = models.AgentInstallation(
             runtime_id=r2.id,
             agent_id="claude",
@@ -91,7 +91,7 @@ def _seed_fleet():
             install_method="npm",
             config_status="parsed",
         )
-        # agy on corp172-dev with runtime quota
+        # agy on linux-srv-01 with runtime quota
         i4 = models.AgentInstallation(
             runtime_id=r2.id,
             agent_id="agy",
@@ -186,7 +186,7 @@ def _seed_fleet():
             TaskStage(
                 task_id=t2.id,
                 runtime_id=r2.id,
-                host_name="corp172-dev",
+                host_name="linux-srv-01",
                 agent_id="claude",
                 project_path="/workspace/b",
                 kind="handoff",
@@ -203,7 +203,7 @@ def test_cli_matrix_filters_and_sanitization(fleet_db, capsys):
     cli.main(["matrix"])
     data = json.loads(capsys.readouterr().out)
     hosts = [r["host"] for r in data["runtimes"]]
-    assert hosts == ["corp172-dev", "mac-local"]
+    assert hosts == ["linux-srv-01", "mac-local"]
     assert "disabled-box" not in hosts
 
     mac = next(r for r in data["runtimes"] if r["host"] == "mac-local")
@@ -222,10 +222,10 @@ def test_cli_matrix_filters_and_sanitization(fleet_db, capsys):
     assert mac["agents"]["codex"]["status"] == "not_installed"
 
     # Filter by --agent and --host
-    cli.main(["matrix", "--agent", "claude", "--host", "corp172-dev"])
+    cli.main(["matrix", "--agent", "claude", "--host", "linux-srv-01"])
     filtered = json.loads(capsys.readouterr().out)
     assert len(filtered["runtimes"]) == 1
-    assert filtered["runtimes"][0]["host"] == "corp172-dev"
+    assert filtered["runtimes"][0]["host"] == "linux-srv-01"
     assert list(filtered["runtimes"][0]["agents"].keys()) == ["claude"]
 
     # Unknown agent exits 2
@@ -237,13 +237,13 @@ def test_cli_matrix_filters_and_sanitization(fleet_db, capsys):
 def test_cli_compare_diff_and_errors(fleet_db, capsys):
     _seed_fleet()
 
-    cli.main(["compare", "mac-local", "corp172-dev", "--agent", "claude"])
+    cli.main(["compare", "mac-local", "linux-srv-01", "--agent", "claude"])
     out = capsys.readouterr().out
     data = json.loads(out)
     assert data["same_agent"] is True
     assert data["identical"] is False
     assert data["a"]["runtime"]["host"] == "mac-local"
-    assert data["b"]["runtime"]["host"] == "corp172-dev"
+    assert data["b"]["runtime"]["host"] == "linux-srv-01"
     paths = {c["path"]: c for c in data["changes"]}
     assert "version" in paths
     assert paths["version"]["a"] == "2.1.10"
@@ -266,7 +266,7 @@ def test_cli_compare_diff_and_errors(fleet_db, capsys):
 
     # Missing agent on host exits 2
     with pytest.raises(SystemExit) as exc:
-        cli.main(["compare", "mac-local", "corp172-dev", "--agent", "agy"])
+        cli.main(["compare", "mac-local", "linux-srv-01", "--agent", "agy"])
     assert exc.value.code == 2
 
 
@@ -341,7 +341,7 @@ def test_cli_tasks_list_and_create(fleet_db, capsys):
     in_prog = json.loads(capsys.readouterr().out)
     assert in_prog["count"] == 1
     assert in_prog["tasks"][0]["title"] == "Ship release"
-    assert in_prog["tasks"][0]["target_host"] == "corp172-dev"
+    assert in_prog["tasks"][0]["target_host"] == "linux-srv-01"
     assert in_prog["tasks"][0]["agent_id"] == "claude"
 
     cli.main(
@@ -353,7 +353,7 @@ def test_cli_tasks_list_and_create(fleet_db, capsys):
             "--description",
             "Add JSON CLI and SKILL.md",
             "--target-host",
-            "corp172-dev",
+            "linux-srv-01",
             "--agent",
             "codex",
             "--project-path",
@@ -363,9 +363,9 @@ def test_cli_tasks_list_and_create(fleet_db, capsys):
     created = json.loads(capsys.readouterr().out)
     assert created["title"] == "Verify CLI integration"
     assert created["status"] == "todo"
-    assert created["target_host"] == "corp172-dev"
+    assert created["target_host"] == "linux-srv-01"
     assert created["agent"] == "codex"
-    assert "target_host: corp172-dev" in created["goal"]
+    assert "target_host: linux-srv-01" in created["goal"]
     assert "agent: codex" in created["goal"]
 
     # Confirm persisted
@@ -402,7 +402,7 @@ def test_cli_daemons_cached_no_network(fleet_db, monkeypatch, capsys):
     assert mac_herdr["session_count"] == 1
     assert mac_herdr["stale"] is False
 
-    corp_paseo = next(x for x in data["paseo"] if x["host"] == "corp172-dev")
+    corp_paseo = next(x for x in data["paseo"] if x["host"] == "linux-srv-01")
     assert corp_paseo["status"] == "stopped"
     assert corp_paseo["stale"] is True
 

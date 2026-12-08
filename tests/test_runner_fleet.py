@@ -22,14 +22,14 @@ def test_runner_fleet_yaml_structure():
     assert "runner-node-01" in hosts, "缺少 runner-node-01 主机"
     assert "runner-node-02" in hosts, "缺少 runner-node-02 主机"
 
-    corp = hosts["runner-node-01"]
-    assert corp["user"] == "devuser"
-    assert "8118" in corp.get("proxy", "")
-    assert isinstance(corp.get("labels"), list)
+    node1 = hosts["runner-node-01"]
+    assert node1["user"] == "devuser"
+    assert "8118" in node1.get("proxy", "")
+    assert isinstance(node1.get("labels"), list)
 
-    x13 = hosts["runner-node-02"]
-    assert x13["user"] == "devuser"
-    assert "1080" in x13.get("proxy", "")
+    node2 = hosts["runner-node-02"]
+    assert node2["user"] == "devuser"
+    assert "1080" in node2.get("proxy", "")
 
     pools = data["pools"]
     assert "coolxll/agent-fleet-webui" in pools
