@@ -17,7 +17,7 @@
 ## 2. 脱敏与安全红线（不可违背）
 
 1. **零敏感信息泄露**：严禁在日志、API/CLI 输出、报错信息、测试夹具或提交记录中硬编码或暴露任何 Token、API Key、Cookie、私钥、密码、URL Query Secret 或真实私有主机路径/凭据文件。
-2. **统一脱敏出口**：所有配置值、URL、告警与错误信息在对外返回前必须经 `agent_fleet.adapters.sanitize`（`redact_value`、`mask_url`、`sanitize_object`、`is_secret_key`）过滤。
+2. **统一脱敏出口**：所有配置值、URL、告警与错误信息在对外返回前必须经 `agent_fleet.adapters.sanitize`（`redact_value`、`sanitize_text`、`mask_url`、`sanitize_object`、`is_secret_key`）过滤。
 3. **外部输入边界防护**：严格校验路径安全与 SSRF 拦截；未获用户明确授权，严禁执行会产生远端副作用的实机操作、密钥变更或删除操作。
 4. **物理资源安全**：**本地数据库记录清空 ≠ 远端进程已停止**；共享主机/工作区写操作必须持有原子互斥租约，未验证状态标记为 `unknown`。
 5. **在线存储安全**：运行中 SQLite 备份必须使用原生一致备份 API（严禁裸拷贝活跃 DB）；恢复/迁移须具备离线检测、前置安全快照、原子替换与失败回滚。

@@ -728,3 +728,102 @@ def test_cli_help_examples_and_skill_sync():
         assert sub_res.returncode == 0
         assert "Examples:" in sub_res.stdout
         assert "--json" in sub_res.stdout
+
+
+@pytest.mark.parametrize(
+    ("raw_text", "secret_fragment"),
+    [
+        ("failed:\nsk-ant-1234567890abcdef\ndetail", "sk-ant-1234567890abcdef"),
+        ("failed\tsk-ant-1234567890abcdef", "sk-ant-1234567890abcdef"),
+        ("error: ANTHROPIC_API_KEY=sk-ant-api03-abcdefgh", "sk-ant-api03-abcdefgh"),
+        ("error: api_key:sk-ant-1234567890abcdef", "sk-ant-1234567890abcdef"),
+        ('{"api_key":"sk-ant-1234567890abcdef"}', "sk-ant-1234567890abcdef"),
+        ('{"password":"myPlainPassword123"}', "myPlainPassword123"),
+        ("HTTP 401: Bearer mySuperSecretTokenValue123\nmore details", "mySuperSecretTokenValue123"),
+        ("HTTP 401: Bearer mySuperSecretTokenValue123,", "mySuperSecretTokenValue123"),
+        ("unrecognized arguments: --bad-flag=sk-ant-12345678", "sk-ant-12345678"),
+        ("url https://u:pass@api.example.com/v1?token=abc,", "pass@"),
+    ],
+)
+def test_sanitize_text_redacts_delimited_secrets(raw_text: str, secret_fragment: str):
+    from agent_fleet.adapters import sanitize
+
+    cleaned = sanitize.sanitize_text(raw_text)
+    assert cleaned is not None
+    assert secret_fragment not in cleaned
+
+
+def test_cli_json_argparse_redacts_flag_secret(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--json", "matrix", "--bad-flag=sk-ant-12345678"])
+    assert exc.value.code == cli.EXIT_USAGE
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "sk-ant-12345678" not in cap.err
+    err = json.loads(cap.err)
+    assert err["ok"] is False
+    assert err["error"]["code"] == "invalid_arguments"
+
+
+def test_cli_json_suppresses_stderr_logging_on_restore_failure_and_sync_warning(
+    tmp_path: Path, monkeypatch, capsys
+):
+    import os
+    import sqlite3
+
+    from agent_fleet.services.backup_service import create_backup
+    from agent_fleet.settings import get_settings
+
+    # 1. restore --json when os.replace raises (restore_service logs logger.error)
+    src_db = tmp_path / "src.db"
+    conn = sqlite3.connect(src_db)
+    conn.execute("PRAGMA user_version=1")
+    conn.execute("CREATE TABLE items (id INT PRIMARY KEY)")
+    conn.execute("INSERT INTO items VALUES (1)")
+    conn.commit()
+    conn.close()
+
+    backup_dir = tmp_path / "backups"
+    create_backup(src_db, backup_dir, "swap_fail.db")
+    backup_file = backup_dir / "swap_fail.db"
+
+    target_db = tmp_path / "target.db"
+    conn2 = sqlite3.connect(target_db)
+    conn2.execute("PRAGMA user_version=1")
+    conn2.execute("CREATE TABLE items (id INT PRIMARY KEY)")
+    conn2.execute("INSERT INTO items VALUES (2)")
+    conn2.commit()
+    conn2.close()
+
+    def _boom_replace(_src, _dst):
+        raise OSError("Simulated swap failure with sk-ant-1234567890abcdef")
+
+    monkeypatch.setattr(os, "replace", _boom_replace)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["restore", str(backup_file), "--target-db", str(target_db), "--json"])
+    assert exc.value.code == cli.EXIT_ERROR
+    cap = capsys.readouterr()
+    assert cap.out == ""
+    assert "sk-ant-1234567890abcdef" not in cap.err
+    # stderr MUST be strictly valid single-document JSON (no plain-text logger.error lines)
+    err = json.loads(cap.err)
+    assert err["ok"] is False
+    assert err["error"]["code"] == "internal_error"
+    assert err["error"]["command"] == "restore"
+
+    # 2. sync --json with malformed inventory entry (loader logs logger.warning)
+    bad_inv = tmp_path / "inventory.yaml"
+    bad_inv.write_text("hosts:\n  - 12345\n", encoding="utf-8")
+    sync_db = tmp_path / "sync.db"
+    monkeypatch.setenv("AGENT_FLEET_DB_PATH", str(sync_db))
+    monkeypatch.setenv("AGENT_FLEET_INVENTORY_PATHS", json.dumps([str(bad_inv)]))
+    monkeypatch.setenv("AGENT_FLEET_INCLUDE_LOCAL_RUNTIME", "false")
+    get_settings.cache_clear()
+    try:
+        cli.main(["sync", "--json"])
+        cap_sync = capsys.readouterr()
+        assert cap_sync.err == ""
+        data = json.loads(cap_sync.out)
+        assert isinstance(data, dict)
+    finally:
+        get_settings.cache_clear()

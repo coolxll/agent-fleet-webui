@@ -152,15 +152,70 @@ def mask_url(url) -> tuple[str, bool]:
 
 
 _URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>()]+")
+_INLINE_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s\"'<>()\[\]{},;]+")
+_BEARER_INLINE_RE = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._+/=-]{8,}")
+_INLINE_SECRET_KEY_PATTERN = (
+    r"(?:api[-_]?key|token|secret|password|passwd|pwd|authorization|"
+    r"cookie|credential|private[-_]?key|access[-_]?key|client[-_]?secret|passphrase)"
+)
+_JSON_SECRET_KV_RE = re.compile(
+    rf"""(?i)(["'][A-Za-z0-9_.-]*{_INLINE_SECRET_KEY_PATTERN}[A-Za-z0-9_.-]*["']\s*:\s*["'])([^"']*)(["'])"""
+)
+_INLINE_SECRET_KV_RE = re.compile(
+    rf"""(?i)(\b[A-Za-z0-9_.-]*{_INLINE_SECRET_KEY_PATTERN}[A-Za-z0-9_.-]*\s*[:=]\s*)(["']?)([^\s,;\"'()\[\]{{}}]+)\2"""
+)
+_TOKEN_RE = re.compile(r"[^\s=:,;\"'()\[\]{}<>]+")
 
 
-def _mask_urls_in_string(value: str) -> str:
+def _mask_urls_in_string(value: str, *, pattern: re.Pattern[str] = _URL_RE) -> str:
     def _replace(match: re.Match[str]) -> str:
         raw = match.group(0)
         masked, changed = mask_url(raw)
         return masked if (changed and masked is not None) else raw
 
-    return _URL_RE.sub(_replace, value)
+    return pattern.sub(_replace, value)
+
+
+def sanitize_text(value):
+    """Sanitize free-form text (errors, logs, warnings) across all delimiters.
+
+    Masks inline URLs, Bearer tokens, secret key/value pairs (env/header/JSON),
+    and secret-looking tokens before applying MAX_STRING_LEN truncation.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return redact_value(value)
+    if looks_like_secret(value):
+        return REDACTED
+
+    text = value
+    if "://" in text:
+        text = _mask_urls_in_string(text, pattern=_INLINE_URL_RE)
+    text = _BEARER_INLINE_RE.sub(rf"\1{REDACTED}", text)
+
+    def _replace_json_kv(match: re.Match[str]) -> str:
+        val = match.group(2)
+        if not val or val in (REDACTED, MASKED):
+            return match.group(0)
+        return f"{match.group(1)}{REDACTED}{match.group(3)}"
+
+    text = _JSON_SECRET_KV_RE.sub(_replace_json_kv, text)
+
+    def _replace_inline_kv(match: re.Match[str]) -> str:
+        val = match.group(3)
+        if not val or val in (REDACTED, MASKED) or val.lower() == "bearer":
+            return match.group(0)
+        return f"{match.group(1)}{match.group(2)}{REDACTED}{match.group(2)}"
+
+    text = _INLINE_SECRET_KV_RE.sub(_replace_inline_kv, text)
+    text = _TOKEN_RE.sub(
+        lambda m: REDACTED if looks_like_secret(m.group(0)) else m.group(0),
+        text,
+    )
+    if len(text) > MAX_STRING_LEN:
+        return text[:MAX_STRING_LEN] + "...(+truncated)"
+    return text
 
 
 def redact_value(value):

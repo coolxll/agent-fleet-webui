@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import contextmanager
 from functools import partial
 import json
+import logging
 from pathlib import Path
 import sys
 from typing import NoReturn
@@ -67,23 +69,24 @@ def _print_json(data) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
 
 
-def _sanitize_text(text: str | None) -> str | None:
-    if text is None:
-        return None
-    redacted = sanitize.redact_value(text)
-    if not isinstance(redacted, str):
-        return redacted
-    parts: list[str] = []
-    for tok in redacted.split(" "):
-        stripped = tok.strip("'\"(),;[]{}")
-        if "://" in stripped:
-            masked, changed = sanitize.mask_url(stripped)
-            parts.append(tok.replace(stripped, masked) if changed and masked else tok)
-        elif sanitize.looks_like_secret(stripped):
-            parts.append(tok.replace(stripped, sanitize.REDACTED))
-        else:
-            parts.append(tok)
-    return " ".join(parts)
+@contextmanager
+def _suppress_stderr_logging(enabled: bool):
+    """Prevent module loggers / logging.lastResort from polluting stderr under --json."""
+    if not enabled:
+        yield
+        return
+    prev_disable = logging.root.manager.disable
+    logging.disable(logging.CRITICAL + 100)
+    try:
+        yield
+    finally:
+        logging.disable(prev_disable)
+
+
+def _format_command_name(args) -> str:
+    if args.cmd == "tasks" and getattr(args, "tasks_cmd", None):
+        return f"tasks {args.tasks_cmd}"
+    return args.cmd
 
 
 def _emit_error(
@@ -96,7 +99,7 @@ def _emit_error(
     hint: str | None = None,
     usage: str | None = None,
 ) -> NoReturn:
-    safe_message = _sanitize_text(message) or "command failed"
+    safe_message = sanitize.sanitize_text(message) or "command failed"
     if json_mode:
         err: dict[str, object] = {
             "code": code,
@@ -262,7 +265,7 @@ def _result_json(result):
     return {
         "runtime_id": result.runtime_id,
         "ok": result.ok,
-        "error": _sanitize_text(result.error) if result.error else None,
+        "error": sanitize.sanitize_text(result.error) if result.error else None,
         "kind": result.kind,
         "os": result.os_name,
         "arch": result.arch,
@@ -322,7 +325,7 @@ def cmd_scan(settings, args):
         return
 
     for ref, res in results:
-        safe_err = _sanitize_text(res.error) if res.error else ""
+        safe_err = sanitize.sanitize_text(res.error) if res.error else ""
         print(f"--- {ref.host_name}/{ref.key} ok={res.ok} {res.duration_ms}ms {safe_err}")
         _print_json(_result_json(res))
 
@@ -540,7 +543,7 @@ def _matrix_cell_compact(inst, rt) -> dict:
             "base_url": None,
             "base_url_masked": False,
             "warnings": [],
-            "error": sanitize.redact_value(rt.last_error),
+            "error": sanitize.sanitize_text(rt.last_error),
         }
     if inst is None:
         return {
@@ -572,7 +575,7 @@ def _matrix_cell_compact(inst, rt) -> dict:
         "warnings": warnings if isinstance(warnings, list) else [],
     }
     if inst.error:
-        cell["error"] = sanitize.redact_value(inst.error)
+        cell["error"] = sanitize.sanitize_text(inst.error)
     return cell
 
 
@@ -823,7 +826,7 @@ def cmd_quotas(settings, args):
         raw_imported = quota_store.list_accounts()
     except ValueError as exc:
         raw_imported = []
-        imported_error = sanitize.redact_value(str(exc))
+        imported_error = sanitize.sanitize_text(str(exc))
 
     for acc in raw_imported:
         if args.agent and acc.get("agent") != args.agent and acc.get("provider") != args.agent:
@@ -841,7 +844,7 @@ def cmd_quotas(settings, args):
                 "last_refreshed_at": acc.get("last_refreshed_at"),
                 "last_checked_at": acc.get("last_checked_at"),
                 "error_code": acc.get("error_code"),
-                "last_error": sanitize.redact_value(acc.get("last_error")),
+                "last_error": sanitize.sanitize_text(acc.get("last_error")),
                 "quota_summary": sanitize.sanitize_object(acc.get("quota_summary")),
             }
         )
@@ -850,7 +853,7 @@ def cmd_quotas(settings, args):
     sources = {
         "magpie": {
             "available": bool(magpie_info.get("available")),
-            "error": sanitize.redact_value(magpie_info.get("error")),
+            "error": sanitize.sanitize_text(magpie_info.get("error")),
             "account_count": len(magpie_info.get("accounts") or []),
             "accounts": [
                 {
@@ -1005,7 +1008,7 @@ def cmd_daemons(settings, args):
                     "checked_at": models.iso_utc(h_row.checked_at) if h_row else None,
                     "last_success_at": models.iso_utc(h_row.last_success_at) if h_row else None,
                     "error_code": h_row.error_code if h_row else None,
-                    "error": sanitize.redact_value(h_row.error) if h_row else None,
+                    "error": sanitize.sanitize_text(h_row.error) if h_row else None,
                     "workspace_count": (
                         len(h_row.workspaces) if h_row and isinstance(h_row.workspaces, list) else 0
                     ),
@@ -1042,7 +1045,7 @@ def cmd_daemons(settings, args):
                     "checked_at": models.iso_utc(p_row.checked_at) if p_row else None,
                     "last_success_at": models.iso_utc(p_row.last_success_at) if p_row else None,
                     "error_code": p_row.error_code if p_row else None,
-                    "error": sanitize.redact_value(p_row.error) if p_row else None,
+                    "error": sanitize.sanitize_text(p_row.error) if p_row else None,
                     "session_count": (
                         len(p_row.sessions) if p_row and isinstance(p_row.sessions, list) else 0
                     ),
@@ -1288,30 +1291,31 @@ def main(argv=None):
     args = p.parse_args(argv)
     args.json = bool(getattr(args, "json", False))
 
-    try:
-        if args.cmd in ("backup", "restore"):
-            settings = get_settings()
-        else:
-            settings = _setup()
-        args.fn(settings, args)
-    except SystemExit:
-        raise
-    except KeyboardInterrupt:
-        _emit_error(
-            "Interrupted by user",
-            code="interrupted",
-            exit_code=EXIT_INTERRUPTED,
-            json_mode=args.json,
-            command=args.cmd,
-        )
-    except Exception as exc:
-        _emit_error(
-            str(exc),
-            code="internal_error",
-            exit_code=EXIT_ERROR,
-            json_mode=args.json,
-            command=args.cmd,
-        )
+    with _suppress_stderr_logging(args.json):
+        try:
+            if args.cmd in ("backup", "restore"):
+                settings = get_settings()
+            else:
+                settings = _setup()
+            args.fn(settings, args)
+        except SystemExit:
+            raise
+        except KeyboardInterrupt:
+            _emit_error(
+                "Interrupted by user",
+                code="interrupted",
+                exit_code=EXIT_INTERRUPTED,
+                json_mode=args.json,
+                command=_format_command_name(args),
+            )
+        except Exception as exc:
+            _emit_error(
+                str(exc),
+                code="internal_error",
+                exit_code=EXIT_ERROR,
+                json_mode=args.json,
+                command=_format_command_name(args),
+            )
 
 
 if __name__ == "__main__":
