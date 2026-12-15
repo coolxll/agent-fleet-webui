@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -1586,7 +1585,6 @@ def agent_view(agent_id: str, include_disabled_hosts: bool = Query(False)):
 
     detected = [i for i in installations if i["detected"]]
     currency = latest_available(agent_id)
-    latest = currency.get("latest_available")
     for i in detected:
         # Per install, because a machine riding a prerelease channel is
         # compared against that channel rather than stable `latest`.

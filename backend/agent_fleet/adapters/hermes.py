@@ -19,7 +19,6 @@ from agent_fleet.adapters.base import (
     extract_version,
     guess_install_method,
 )
-from agent_fleet.adapters.sanitize import is_secret_key
 from agent_fleet.remotes.probe import BinProbe
 
 CONFIG_PATH = "~/.hermes/config.yaml"

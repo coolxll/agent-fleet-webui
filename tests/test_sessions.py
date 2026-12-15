@@ -1,6 +1,5 @@
 import json
 import pytest
-from datetime import datetime
 from agent_fleet import models
 from agent_fleet.services import session_service
 from agent_fleet.remotes.executor import ExecResult

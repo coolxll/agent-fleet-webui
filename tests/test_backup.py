@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import sqlite3
 import threading
@@ -271,7 +270,7 @@ def test_verify_backup_detects_tampering(tmp_path: Path):
     conn.close()
 
     backup_dir = tmp_path / "tamper_backups"
-    meta = create_backup(src_db, backup_dir, "clean.db")
+    create_backup(src_db, backup_dir, "clean.db")
     backup_file = backup_dir / "clean.db"
 
     # Clean verification

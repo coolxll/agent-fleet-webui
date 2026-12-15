@@ -11,9 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from agent_fleet import models
 from agent_fleet.adapters.base import AgentResult, Detection, ParsedConfig, SourceInfo
 from agent_fleet.db import (
-    Base,
     create_all,
-    get_engine,
     init_engine,
     run_migrations,
     session_scope,
@@ -254,7 +252,7 @@ def test_legacy_db_migration_deduplication_and_constraints(tmp_path: Path):
     db_file = tmp_path / "legacy.db"
     _create_legacy_database(db_file)
 
-    engine = init_engine(db_file)
+    init_engine(db_file)
     create_all()
 
     # 1. Verify duplicate configs deduplicated: latest collected_at ('cfg-new') survived

@@ -11,7 +11,6 @@ Tests:
 
 import asyncio
 import pytest
-from datetime import datetime, timezone
 from agent_fleet import models
 from agent_fleet.db import session_scope, init_engine, create_all
 from agent_fleet.services import operation_service

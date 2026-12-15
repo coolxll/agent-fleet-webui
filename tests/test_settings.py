@@ -4,8 +4,7 @@ import json
 import os
 from pathlib import Path
 
-import pytest
-from agent_fleet.settings import Settings, get_settings
+from agent_fleet.settings import Settings
 
 
 def test_settings_default_values(monkeypatch):

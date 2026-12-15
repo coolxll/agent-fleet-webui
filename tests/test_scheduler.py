@@ -166,7 +166,7 @@ def test_interval_change_rearms_the_sleeping_loop(schedule, fleet_db, monkeypatc
     )
 
     async def main():
-        from datetime import datetime, timedelta
+        from datetime import timedelta
 
         schedule.enabled = True
         schedule.interval_seconds = 24 * 3600
@@ -189,7 +189,7 @@ def test_interval_change_rearms_the_sleeping_loop(schedule, fleet_db, monkeypatc
 
 def test_status_reports_the_armed_deadline(schedule):
     """next_run_at must describe what the loop is actually sleeping until."""
-    from datetime import datetime, timedelta
+    from datetime import timedelta
 
     async def main():
         schedule.enabled = True

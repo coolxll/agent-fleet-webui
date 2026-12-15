@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 
 from agent_fleet import models
 from agent_fleet.db import session_scope
@@ -236,13 +235,10 @@ def test_unknown_agent_has_no_feed(monkeypatch):
 def test_agent_view_consistency_and_currency(client, fleet_db, monkeypatch):
     """Two machines, two different codex versions and models -> flagged."""
     from test_scan import FakeRunner, _codex_stream, _make_runtime
-    from test_scan import FakeRunner, _make_runtime
 
-    import asyncio
 
-    from agent_fleet.db import session_scope
     from agent_fleet.services import persist
-    from agent_fleet.services.scanner import scan_runtime, to_ref
+    from agent_fleet.services.scanner import scan_runtime
 
     # machine A: latest codex with model X
     # machine B: older codex with model Y

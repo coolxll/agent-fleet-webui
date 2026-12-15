@@ -1,0 +1,22 @@
+[tool.pytest.ini_options]
+pythonpath = ["backend"]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "ignore:.*Using .httpx. with .starlette.testclient. is deprecated.*",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+src = ["backend", "tests", "scripts"]
+extend-exclude = [".venv", "data", "docs", "examples", "web"]
+
+[tool.ruff.lint]
+# Deterministic correctness guardrails: syntax/runtime errors and Pyflakes checks
+# without introducing noisy stylistic churn on existing code.
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402", "E701", "E702", "E741"]
+
+[tool.uv]
+managed = false

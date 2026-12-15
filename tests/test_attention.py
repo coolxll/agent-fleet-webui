@@ -1,6 +1,5 @@
 """Unit tests for Attention aggregation service and API."""
 from datetime import timedelta
-import pytest
 from sqlalchemy import delete
 
 from agent_fleet import models

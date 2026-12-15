@@ -17,5 +17,6 @@
 - **[../config/runner_fleet.yaml](../config/runner_fleet.yaml)**：声明式主机 Profile（代理、用户、标签）与仓库期望运行矩阵配置。
 
 ### 3. 工程管理与进度
-- **[../AGENTS.md](../AGENTS.md)**：Agent 协作规范、GitHub Issue & PR 交付闭环标准与 Git Worktree 管理原则。
+- **[../AGENTS.md](../AGENTS.md)**：精简版 Agent 工程指南（架构基准、脱敏与安全红线、接口/CLI 契约与确定性检查命令）。
+- **[delivery-workflow.md](delivery-workflow.md)**：GitHub Issue & PR 交付闭环规范、多 Agent 并发协作细则、有界 Code Review 与 Git Worktree 清理原则。
 - **[progress.md](progress.md)**：项目迭代历史、各阶段特性里程碑与演进日志。

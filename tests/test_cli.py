@@ -448,3 +448,283 @@ def test_sanitize_change_value_handles_lists_and_dicts():
         "https://api.example.com/v1"
     )
     assert cli._sanitize_change_value("model", None) is None
+
+
+def test_cli_runtimes_text_and_json(fleet_db, capsys):
+    _seed_fleet()
+
+    # Plain text mode stays human-readable
+    cli.main(["runtimes"])
+    text_out = capsys.readouterr()
+    assert "mac-local/native" in text_out.out
+    assert "linux-srv-01/native" in text_out.out
+    assert text_out.err == ""
+
+    # Subcommand --json and root --json both emit pure JSON
+    for argv in (["runtimes", "--json"], ["--json", "runtimes"]):
+        cli.main(argv)
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        data = json.loads(captured.out)
+        assert data["count"] == 3
+        hosts = [r["host"] for r in data["runtimes"]]
+        assert hosts == ["disabled-box", "linux-srv-01", "mac-local"]
+        mac = next(r for r in data["runtimes"] if r["host"] == "mac-local")
+        assert mac["kind"] == "macos"
+        assert mac["transport"] == "local"
+        assert mac["enabled"] is True
+        assert mac["host_enabled"] is True
+
+
+def test_cli_scan_and_probe_json_pure_and_sanitized(fleet_db, monkeypatch, capsys):
+    from agent_fleet.adapters.base import AgentResult, Detection, ParsedConfig
+    from agent_fleet.services.scanner import RuntimeScanResult
+
+    ids = _seed_fleet()
+
+    async def _fake_scan_runtime(ref, settings):
+        return RuntimeScanResult(
+            runtime_id=ref.id,
+            ok=True,
+            error="token sk-ant-1234567890abcdef leaked",
+            kind=ref.kind,
+            os_name="Darwin",
+            arch="arm64",
+            user="alice",
+            duration_ms=42,
+            agents=[
+                AgentResult(
+                    agent_id="claude",
+                    detection=Detection(status="installed", detected=True, version="2.1.10"),
+                    config=ParsedConfig(
+                        parse_status="parsed",
+                        model="claude-sonnet-4-5",
+                        model_provider="anthropic",
+                        base_url="https://u:secret@api.example.com/v1?api_key=sk-ant-1234567890abcdef",
+                        warnings=["sk-ant-1234567890abcdef"],
+                    ),
+                    sources=[],
+                )
+            ],
+        )
+
+    monkeypatch.setattr(cli, "scan_runtime", _fake_scan_runtime)
+    monkeypatch.setattr(cli.persist, "persist_result", lambda *_a, **_kw: None)
+
+    # scan --json emits ONE pure JSON document (no '--- host/key' text banner)
+    cli.main(["scan", "--host", "mac-local", "--json"])
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert not captured.out.startswith("---")
+    data = json.loads(captured.out)
+    assert data["count"] == 1
+    assert data["ok"] is True
+    assert data["results"][0]["host"] == "mac-local"
+    assert data["results"][0]["runtime_id"] == ids["r1"]
+    assert data["results"][0]["agents"][0]["base_url"] == "https://api.example.com/v1"
+    assert "sk-ant-1234567890abcdef" not in captured.out
+    assert "secret@" not in captured.out
+
+    # probe --json emits pure sanitized JSON
+    cli.main(["probe", "mac-local", "--json"])
+    captured_probe = capsys.readouterr()
+    assert captured_probe.err == ""
+    probe_data = json.loads(captured_probe.out)
+    assert probe_data["runtime_id"] == ids["r1"]
+    assert "sk-ant-1234567890abcdef" not in captured_probe.out
+
+    # scan / probe not found emit structured JSON error to stderr with exit 2
+    for argv, expected_cmd in (
+        (["scan", "--host", "no-such-host", "--json"], "scan"),
+        (["probe", "no-such-host", "--json"], "probe"),
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(argv)
+        assert exc.value.code == cli.EXIT_USAGE
+        cap = capsys.readouterr()
+        assert cap.out == ""
+        err = json.loads(cap.err)
+        assert err["ok"] is False
+        assert err["error"]["code"] == "not_found"
+        assert err["error"]["exit_code"] == cli.EXIT_USAGE
+        assert err["error"]["command"] == expected_cmd
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_code", "expected_exit"),
+    [
+        (["--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (["--json", "unknown-subcmd"], "invalid_arguments", cli.EXIT_USAGE),
+        (["compare", "--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (["tasks", "list", "--status", "bogus", "--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (["matrix", "--no-such-flag", "--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (["matrix", "--agent", "nonexistent-agent", "--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (["tasks", "create", "--title", "   ", "--json"], "invalid_arguments", cli.EXIT_USAGE),
+        (
+            ["--json", "compare", "unknown-host", "mac-local", "--agent", "claude"],
+            "not_found",
+            cli.EXIT_USAGE,
+        ),
+    ],
+)
+def test_cli_json_errors_structured_on_stderr(
+    fleet_db, capsys, argv, expected_code, expected_exit
+):
+    _seed_fleet()
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == expected_exit
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    payload = json.loads(captured.err)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == expected_code
+    assert payload["error"]["exit_code"] == expected_exit
+    assert payload["error"]["message"]
+
+
+def test_cli_backup_and_restore_json_ax(tmp_path: Path, monkeypatch, capsys):
+    import sqlite3
+    import sys
+
+    from agent_fleet.settings import get_settings
+
+    src_db = tmp_path / "fleet_ax.db"
+    conn = sqlite3.connect(src_db)
+    conn.execute("PRAGMA user_version=1")
+    conn.execute("CREATE TABLE items (id INT PRIMARY KEY, name TEXT)")
+    conn.execute("INSERT INTO items VALUES (1, 'alpha')")
+    conn.commit()
+    conn.close()
+
+    backup_dir = tmp_path / "backups"
+    monkeypatch.setenv("AGENT_FLEET_DB_PATH", str(src_db))
+    monkeypatch.setenv("AGENT_FLEET_INVENTORY_PATHS", "[]")
+    monkeypatch.setenv("AGENT_FLEET_INCLUDE_LOCAL_RUNTIME", "false")
+    get_settings.cache_clear()
+
+    try:
+        # 1. backup --json -> pure JSON stdout, empty stderr
+        cli.main(["backup", "--output-dir", str(backup_dir), "--filename", "ax.db", "--json"])
+        cap = capsys.readouterr()
+        assert cap.err == ""
+        bk_meta = json.loads(cap.out)
+        assert bk_meta["backup_name"] == "ax.db"
+        assert bk_meta["integrity_ok"] is True
+
+        # 2. duplicate backup without --overwrite -> structured JSON error on stderr, exit 1
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["backup", "--output-dir", str(backup_dir), "--filename", "ax.db", "--json"])
+        assert exc.value.code == cli.EXIT_ERROR
+        cap_dup = capsys.readouterr()
+        assert cap_dup.out == ""
+        dup_err = json.loads(cap_dup.err)
+        assert dup_err["ok"] is False
+        assert dup_err["error"]["code"] == "already_exists"
+        assert dup_err["error"]["exit_code"] == cli.EXIT_ERROR
+        assert "hint" in dup_err["error"]
+
+        backup_file = backup_dir / "ax.db"
+        target_db = tmp_path / "restored.db"
+
+        # 3. restore --json -> pure JSON stdout including steps, empty stderr
+        cli.main(["restore", str(backup_file), "--target-db", str(target_db), "--json"])
+        cap_rs = capsys.readouterr()
+        assert cap_rs.err == ""
+        rs_data = json.loads(cap_rs.out)
+        assert rs_data["status"] == "success"
+        assert isinstance(rs_data["steps"], list) and len(rs_data["steps"]) >= 2
+
+        # 4. restore --json on active DB never calls input() even if stdin is a TTY
+        (tmp_path / "restored.db-wal").write_bytes(b"active_wal_data")
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+        def _forbid_input(_prompt):
+            raise AssertionError("restore --json must never prompt interactively")
+
+        monkeypatch.setattr("builtins.input", _forbid_input)
+        with pytest.raises(SystemExit) as exc_active:
+            cli.main(["restore", str(backup_file), "--target-db", str(target_db), "--json"])
+        assert exc_active.value.code == cli.EXIT_ERROR
+        cap_active = capsys.readouterr()
+        assert cap_active.out == ""
+        active_err = json.loads(cap_active.err)
+        assert active_err["ok"] is False
+        assert active_err["error"]["code"] == "database_active"
+        assert active_err["error"]["exit_code"] == cli.EXIT_ERROR
+
+        # 5. restore missing backup --json -> structured not_found error, exit 1
+        with pytest.raises(SystemExit) as exc_missing:
+            cli.main(["restore", str(tmp_path / "missing.db"), "--json"])
+        assert exc_missing.value.code == cli.EXIT_ERROR
+        cap_missing = capsys.readouterr()
+        assert cap_missing.out == ""
+        missing_err = json.loads(cap_missing.err)
+        assert missing_err["ok"] is False
+        assert missing_err["error"]["code"] == "not_found"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_cli_internal_error_json_redacts_secrets(fleet_db, monkeypatch, capsys):
+    def _boom(_settings):
+        raise RuntimeError("failed with sk-ant-1234567890abcdef")
+
+    monkeypatch.setattr(cli, "sync_inventory", _boom)
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["sync", "--json"])
+    assert exc.value.code == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "sk-ant-1234567890abcdef" not in captured.err
+    err = json.loads(captured.err)
+    assert err["ok"] is False
+    assert err["error"]["code"] == "internal_error"
+    assert err["error"]["exit_code"] == cli.EXIT_ERROR
+
+
+def test_cli_help_examples_and_skill_sync():
+    repo_root = Path(__file__).resolve().parents[1]
+    wrapper = repo_root / "scripts" / "agent-fleet"
+    res = subprocess.run(
+        [str(wrapper), "--help"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert res.returncode == 0
+    assert "Examples:" in res.stdout
+    assert "Exit codes:" in res.stdout
+    assert "--json" in res.stdout
+
+    expected_subcommands = (
+        "sync",
+        "runtimes",
+        "probe",
+        "scan",
+        "matrix",
+        "compare",
+        "quotas",
+        "tasks",
+        "daemons",
+        "backup",
+        "restore",
+    )
+    skill_text = (repo_root / "skills" / "agent-fleet" / "SKILL.md").read_text(encoding="utf-8")
+    for cmd in expected_subcommands:
+        assert cmd in res.stdout
+        assert cmd in skill_text
+
+    # Spot-check subcommand --help also contains concise Examples and --json
+    for subcmd in (["runtimes"], ["scan"], ["backup"], ["restore"], ["tasks", "create"]):
+        sub_res = subprocess.run(
+            [str(wrapper), *subcmd, "--help"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert sub_res.returncode == 0
+        assert "Examples:" in sub_res.stdout
+        assert "--json" in sub_res.stdout

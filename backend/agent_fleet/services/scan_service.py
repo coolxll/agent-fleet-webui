@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime
 
 from sqlalchemy import select
 
 from agent_fleet import models
 from agent_fleet.db import session_scope
 from agent_fleet.services import persist
-from agent_fleet.services.scanner import RuntimeRef, scan_runtime, to_ref
+from agent_fleet.services.scanner import scan_runtime, to_ref
 
 # Hard ceiling on simultaneous SSH connections across all runs.
 _GLOBAL_LIMIT = 8

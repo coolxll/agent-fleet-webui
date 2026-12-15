@@ -10,12 +10,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_fleet.main import app
 from agent_fleet.services import attention_service, notification_service
 from agent_fleet.services.notification_service import (
-    NotificationService,
-    WebhookValidationError,
-    build_details_url,
     build_event_payload,
     generate_event_id,
     mask_url_credentials,
@@ -23,7 +19,6 @@ from agent_fleet.services.notification_service import (
     sanitize_url,
     validate_webhook_url,
 )
-from agent_fleet.settings import Settings
 
 
 @pytest.fixture(autouse=True)

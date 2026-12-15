@@ -12,9 +12,8 @@ from typing import Any
 
 from sqlalchemy import select
 
-from agent_fleet import models
 from agent_fleet.db import session_scope
-from agent_fleet.models import Host, Runtime, iso_utc, utcnow
+from agent_fleet.models import Host, iso_utc, utcnow
 from agent_fleet.task_models import FleetTask, TaskStage
 
 DEFAULT_STALE_THRESHOLD_SECONDS = 24 * 3600  # 24 hours

@@ -1,9 +1,8 @@
 """Task management and native protocol integration; never starts a real Agent."""
 import asyncio
-import json
 
 import pytest
-from sqlalchemy import select, delete
+from sqlalchemy import delete
 
 from agent_fleet import models
 from agent_fleet.db import session_scope

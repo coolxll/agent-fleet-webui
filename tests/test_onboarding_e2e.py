@@ -22,8 +22,6 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from agent_fleet import models
-from agent_fleet.db import session_scope
 from agent_fleet.main import app
 from agent_fleet.settings import get_settings
 from test_scan import FakeRunner, _codex_stream
@@ -470,7 +468,7 @@ def test_fleet_probe_scan_and_attention_resolution(onboarding_client, monkeypatc
     """Step 4 Isolated Test: Verify scan progression and attention anomaly resolution."""
     client = onboarding_client
     host_res = client.post("/api/inventory/hosts", json={"name": "scan-box", "hostname": "10.0.0.3"})
-    host_id = host_res.json()["host"]["id"]
+    assert host_res.json()["host"]["id"]
 
     # Never scanned -> attention warning
     att = client.get("/api/attention").json()

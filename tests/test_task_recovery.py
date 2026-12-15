@@ -1,6 +1,5 @@
 """Unit tests for task recovery metadata and concurrency protection."""
 import pytest
-from sqlalchemy import select
 
 from agent_fleet import models
 from agent_fleet.db import session_scope

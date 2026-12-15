@@ -2,7 +2,6 @@ import os
 import subprocess
 from pathlib import Path
 import yaml
-import pytest
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT_DIR / "config" / "runner_fleet.yaml"

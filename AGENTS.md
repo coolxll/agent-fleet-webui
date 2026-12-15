@@ -1,223 +1,73 @@
-# Agent Fleet WebUI - Agent 协作与交付规范
+# Agent Fleet WebUI — Agent 工程指南
 
-本项目遵循严格的 **GitHub Issue 与 PR 交付闭环规范** 以及 **子 Agent 并发协作规范**。所有在此仓库工作的 AI Agent（包括主 Agent 与派生的子 Agent）必须无条件遵循以下规则。
-
----
-
-## 1. 项目基本概况与架构基准
-
-- **定位**：跨多机、多平台（macOS、Linux、Windows、WSL）的 AI Coding Agent 控制面板与管理系统。
-- **技术栈**：
-  - 后端：Python 3.13+, FastAPI, Uvicorn, SQLAlchemy, Pydantic-Settings, OpenSSH (Controller 原生客户端调用)。
-  - 前端：Node 20+, React 18, TypeScript, Vite, Tailwind CSS / 原生 CSS.
-  - 数据存储：SQLite (`data/fleet.db`), 凭证及配额元数据 (`data/`).
-- **依赖与隔离原则**：
-  - 代码禁止硬编码主机绝对路径；所有配置基于 `agent_fleet.settings.Settings` 及环境变量 `AGENT_FLEET_*`。
-  - 生产交付形态：前端构建产物 `web/dist` 由 FastAPI 统一托管提供单进程服务；开发模式由 Vite dev server 代理。
-
-### 1.1 核心通用工程与架构设计原则（通用基准）
-
-无论处理任何业务需求或缺陷修复，所有 Agent 必须严格遵循以下系统级通用设计原则：
-
-1. **读操作隔离与外部副作用解耦 (Read-Side Isolation & Decoupling)**：
-   - **读请求幂等无副作用**：所有查询或只读接口（如 `GET`）必须是幂等的，严禁在读链路中同步执行易受网络抖动影响的外部调用（如向外部 Webhook 发送请求），杜绝读延迟放大。
-   - **展示逻辑与生命周期解耦**：展示层的分页、筛选与截断参数（如 `limit`、`offset`）仅作用于视图呈现，严禁将截断后的结果作为底层实体生命周期变更（如创建、解决、流转）的判断依据。
-   - **外部事件持久化与退避**：外部通知与第三方派发统一采用异步后台任务或持久化 Outbox 模式，具备指数退避重试，避免重试风暴与调用者阻塞。
-
-2. **异步长任务与状态机闭环 (Task Lifecycle & FSM Guarantees)**：
-   - **终态必回写**：任何派发到后台执行的异步长任务，派发前必须持久化初始状态并关联任务唯一凭证；任务退出时（无论成功、失败、超时或异常）必须有强一致的终态回填机制，严禁产生永久悬挂在中间态的孤儿记录。
-   - **状态单向收敛**：业务状态流转必须遵循受控有限状态机（FSM），终态（如 `succeeded`、`failed`）严禁向后回退。
-   - **重启孤儿对齐 (Restart Reconciliation)**：系统重启时，必须显式对账历史进行中的未决任务，将其标记为待核验（`unknown`），严禁在无探针佐证的情况下主观臆断为已完成或已失败。
-
-3. **物理资源互斥与远端状态严谨性 (Resource Mutex & Physical Safety)**：
-   - **本地记录清空 ≠ 远端状态安全**：管理跨机器、跨进程或外部物理资源时，本地数据库记录的清除仅表示“本地已知记录清除”，绝不等于“远端物理进程或执行已停止”。未验证前状态必须标记为未知，重新调度需具备确认机制。
-   - **共享物理资源原子互斥租约**：针对同一共享计算资源（如主机、执行工作区物理目录）的写操作或命令执行，必须在调度派发层具备原子互斥租约机制，彻底杜绝并发竞争或交织污染。
-   - **对外状态与底层执行语义强对齐**：上层展示的操作动作（如“恢复原有会话”与“新建全新会话”）必须与底层实际执行的行为严格一致，杜绝信息误导。
-
-4. **存储操作一致性与高危操作防护 (Storage Consistency & Guardrails)**：
-   - **在线数据备份一致性**：对运行中的数据库进行快照备份时，必须使用存储引擎原生提供的一致性备份 API，严禁直接对有活跃写连接的数据文件执行裸文件拷贝。
-   - **破坏性变更的安全防护**：执行数据恢复、表结构迁移或高危配置重置时，必须具备进程存活检测、前置安全快照自动备份、原子替换与故障可回滚保障。
-
-5. **构建确定性与发布溯源 (Build Determinism & Release Provenance)**：
-   - **依赖锁定不可破坏**：所有环境（本地、CI、容器）必须使用严格确定性的依赖安装方式（如 `npm ci`），严禁使用不可控的宽松 fallback 命令。
-   - **发布标签与 Git 源码强绑定**：发布流水线接收到发布版本标签时，必须校验 SemVer 规范并显式检出该 Tag 对应的精确 Git SHA，杜绝代码版本漂移。
-   - **制品元数据注入与启动冒烟门禁**：所有交付产物（容器镜像、打包归档）必须内嵌可溯源的版本号、Commit SHA 和构建时间，发布流水线必须包含真实的最小容器启动健康冒烟测试。
+跨多机、多平台（macOS / Linux / Windows / WSL）的 AI Coding Agent 控制面板与管理系统。
 
 ---
 
-## 2. GitHub Issue 与 PR 交付闭环规范（强制）
+## 1. 架构与运行基准
 
-### 核心原则
-- **Issue 是可完成、可验收、可关闭的交付单元**，不是无限期的改进主题。
-- 对实施型 Issue，默认 **一个 Issue → 一个职责明确的小 PR → 验收后关闭 Issue**。
-- 可以跨文件完成同一行为，但**严禁把多个独立目标塞进一个 Issue**。
-- 战略方向、长期候选和探索清单应保留在 `docs/` 或计划文档中，而非建立常开的无终点 Issue。
-
-### 2.1 何时创建 Issue，怎样控制粒度
-1. **先查重、再建单**：对照最新 `main` 分支代码与测试、已合并/开放 PR、已有 Issue 和计划文档。已实现的能力只登记尚缺的、可复现的差距，不得把历史 TODO 或已完成 PR 重新包装成新 Issue。
-2. **一个 Issue 一个可验收结果**：描述一个缺陷修复、一个明确的对外行为或一个可独立验证的技术契约，能明确判断「完成/未完成」、独立验证并合理回滚。跨多个模块是允许的，但各修改必须共同服务于同一验收目标。
-3. **满足任一条件必须先拆 Issue**：
-   - 包含两个或以上可独立交付的结果；
-   - 同时要求代码改造和待授权的真实远端机器/生产环境操作；
-   - 同时混入非必要重构、UI 变动、数据迁移或运维基建；
-   - 后续阶段依赖新的设计决策；
-   - 当前写不出有限、可复现的验收条件。
-4. **分阶段工作分别关单**：例如「探针状态持久化」「孤儿会话清理」「实机网络重试验证」若有各自验收标准，分别建单并在各自 PR 中关闭。追踪型 Issue 仅用于汇总展示子 Issue，不直接承诺实现，子任务全部关闭后方可关单。
-5. **非代码任务同样要有终点**：调查型 Issue 以「可复现结论 / 架构决策记录（ADR）」为验收标准；验证型 Issue 以「指定样本与证据报告」为验收标准；禁止使用「全面优化」「持续治理」等模糊表述。
-6. **风险分层与实站授权**：
-   - 代码及自动化回归构成「代码交付」的关闭条件；
-   - 需要真实远端机器执行、敏感密钥变更、文件删除或生产配置修改的，必须建立独立的「实站验证 Issue」；
-   - 未经用户授权不得擅自执行有外部副作用的实机操作，严禁在未真实验证的情况下虚假宣称实机通过。
-
-### 2.2 Issue 描述最小模板（创建前检查）
-创建 Issue 前必须满足以下结构：
-- **问题与证据**：当前行为、复现步骤/代码具体位置，区分既有事实与推测；
-- **唯一目标 / 交付物**：完成后会改变什么，涉及的核心模块与 Owner；
-- **范围 / 非目标 (Out of Scope)**：本次明确做与不做的事情；
-- **验收标准**：2～5 条客观、可检查的清单（含正常/异常路径与测试回归），禁止无终止条件的表述；
-- **验证方式与风险**：对应单元测试、CI、人工核验方式及外部环境副作用；
-- **关闭条件 / 依赖**：达到何种具体证据即可关闭，依赖哪个 Issue/PR。
-
-> **开工前自检**：如果无法用一句话说清「本 Issue 完成后，哪一个 PR 的哪些可见结果能证明它应当关闭」，必须先缩小或拆分范围，严禁边编码边追加验收项。
-
-### 2.3 从 Issue 实施到 PR
-1. **Issue 驱动**：非琐碎功能/缺陷先确认对应 Issue 再实施。直接用户指令的小范围纯文档更新等可直接开 PR，但须在 PR 中说明原因。
-2. **分支规范**：从最新 `main` 检出任务分支（如 `feat/issue-12-dockerfile`、`fix/issue-25-local-probe`），默认目标分支为 `main`。禁止夹带无关重构或格式化变动。
-3. **PR 描述必备要素**：
-   - 解决的问题与本次交付内容；
-   - 明确排除的后续范围；
-   - 关联 Issue 及精准关闭语义；
-   - 实际改动文件与关键行为差异；
-   - 自动化测试与 CI 状态（本地执行命令与输出日志）；
-   - 风险、兼容性与回滚方案。
-4. **准确的 Issue 关联语义**：
-   - PR 完整满足该 Issue 全部验收项时：使用 `Closes #N` 或 `Fixes #N`；
-   - 仅完成部分范围时：使用 `Refs #N`，并写明「已完成 / 未完成 / 后续交付归属」；禁止长期用 `Refs` 维持半开状态。
-5. **门禁与测试**：提交前必须通过受影响模块的单元测试、全量测试套件以及前端类型检查；严禁虚报测试状态。
-
-### 2.4 合并后检查与收口
-- **逐条核验**：确认代码合入 `main` 后，核对关联 Issue 是否如期关闭。
-- **状态真实**：完整交付使用 `completed`；重复或取消的使用相应状态并附说明。禁止通过删改验收标准伪造完成状态。
-- **代码交付但实站未验**：必须明确注明「已完成代码交付，待实机验证 Issue #M」，不可含糊关闭。
+- **后端**：Python 3.13+、FastAPI、Uvicorn、SQLAlchemy、Pydantic-Settings、OpenSSH（原生客户端）。入口 `backend/agent_fleet/`，CLI 入口 `backend/agent_fleet/cli.py`（包装脚本 `scripts/agent-fleet`）。
+- **前端**：Node 20+、React 18、TypeScript、Vite（`web/`）。
+- **存储与配置**：SQLite（`data/fleet.db`）与本地配额元数据（`data/`）；所有路径与配置必须走 `agent_fleet.settings.Settings` 及 `AGENT_FLEET_*` 环境变量，**严禁硬编码主机绝对路径**。
+- **交付形态**：生产模式由 FastAPI 单进程托管 `web/dist`；开发模式通过 `./start.sh --dev` 启动 FastAPI + Vite 代理。
+- **架构索引**：详细设计见 [docs/architecture.md](docs/architecture.md)、[docs/domain-models.md](docs/domain-models.md) 与 [docs/README.md](docs/README.md)。
 
 ---
 
-## 3. 子 Agent 并发协作规范 (Multi-Agent Concurrency)
+## 2. 脱敏与安全红线（不可违背）
 
-对于多任务处理、模块改造、并行 Bug 修复及技术调研，默认采用 **“主 Agent 统筹 + 子 Agent 并行实施”** 的工作模式：
-
-### 3.1 任务正交拆分
-- 主 Agent 负责将需求按文件与模块边界进行**严格正交拆分**。
-- **子 Agent 间触碰的文件与目录严禁重叠**，避免文件读写冲突与 Git 合并冲突。
-- 单次派发子 Agent 数量严格控制在 **2~3 个以内**，禁止失控泛滥派发。
-
-### 3.2 子 Agent 职责边界（红线）
-- **允许做**：
-  - 独立修改其职责范围内的指定代码文件；
-  - 编写与运行局部的针对性单元测试（如 pytest 指定用例、类型检查）；
-  - 向主 Agent 汇报修改内容、测试证据与潜在风险。
-- **严禁做（高压线）**：
-  - **严禁子 Agent 自行执行 `git commit` 或 `git push`**；
-  - **严禁子 Agent 自行重启或关闭 WebUI / 后端服务进程**；
-  - **严禁越界修改未分配的文件**。
-
-### 3.3 子 Agent 交付自检与 Code Review 规范（强制）
-为杜绝 AI 编码常见的“越界改动、破坏既有契约、死循环挑刺”，所有子 Agent 与主 Agent 遵循**有界实用审查机制 (Bounded Code Review)**：
-
-#### 1. 实施子 Agent 必须执行三阶段工作流 (Three-Phase Delivery)
-每个子 Agent 编码完毕后，必须依次完成：
-- **Phase 1 (编码与局部单测)**：在指定白名单文件内实现需求并运行定向测试；
-- **Phase 2 (自我 Diff 审查 Self-Review)**：
-  - 运行 `git diff <分配文件>` 查看修改全貌；
-  - 严格依据下述 P0/P1 标准自检，确保无私有硬编码、无敏感凭据泄露、无未捕获崩溃；
-- **Phase 3 (标准化交付汇报)**：交付汇报中必须包含独立的 `### Self-Code-Review` 章节：
-  ```markdown
-  ### Self-Code-Review
-  - [x] 是否严格限定在分配的文件清单内（零越界修改）
-  - [x] 既有接口契约向后兼容，读请求（GET）零外部网络阻塞与零静默写库
-  - [x] 异步长任务具备启动持久化与终端状态（成功/失败/异常）双向回写闭环
-  - [x] 针对远端物理资源/工作区具备原子并发互斥防护，不把本地无记录误判为远端空闲
-  - [x] 零私有环境硬编码、零敏感凭证泄露，外部输入具备边界防护（路径安全、SSRF 拦截）
-  - [x] 单元测试数据构造遵循数据库完整外键与约束，无非法脏数据注入
-  - 审查裁决结论：PASS / CONDITIONAL PASS
-  ```
-
-#### 2. 高风险/核心模块挂载独立只读 Reviewer 门禁
-当改动涉及**鉴权安全、数据库迁移、多机长连接通信、以及对外公开支持矩阵**时，主 Agent 在接收实施子 Agent 汇报后，必须挂载只读审查子 Agent 执行独立 Review：
-- **审查 Agent 权限**：严格只读（禁止授予写入和执行代码工具，防止审查者擅自修改代码制造新缺陷）；
-- **审查输出标准**：必须明确给出裁决结论（`PASS` / `CONDITIONAL PASS` / `FAIL`）并逐条核对 Issue 验收标准。
-
-#### 3. 有界收敛防死循环准则 (Anti-Adversarial & Convergence)
-- **严格 P0/P1 硬分水岭**：
-  - **P0/P1（阻断项）**：真实运行中高频必现崩溃、数据丢失/破坏、安全越权、显式契约破坏、严重事实错误；
-  - **P2/P3（非阻断项）**：命名建议、代码风格、非标极端边界输入、人造微秒竞态。此类问题仅记录归档，**严禁阻断交付**。
-- **最多 2 轮收敛门禁 (Two-Round Rule)**：
-  - 第 1 轮初审指出具体 P0/P1 缺陷；
-  - 修复后进入第 2 轮终审；终审**仅核验原 P0/P1 是否已闭环**，**严禁球门后移 (No moving goalposts)** 提出全新风格要求。第 2 轮结束后自动触发收敛并交付。
-
-### 3.4 主 Agent 闭环交付职责
-- 接收所有子 Agent 的交付汇报；
-- 统一 Review 各子任务的实际 Diff，确保符合架构风格与无冗余修改；
-- 在主工作区运行全量测试套件（Backend Pytest + Web Typecheck）；
-- 统一组织规范的 Git Commit，并在需要时统一重启或刷新验证服务。
-
-### 3.5 Git Worktree 管理原则（用完即清，强制）
-当子 Agent 或编排流程使用独立 Git Worktree（如 `~/workspace/worktrees/<repo>/<task>`）时，必须严格遵守以下生命周期：
-1. **Worktree 绝非长期存储**：任务交付完成（改动已提取合并至主任务分支并提交）或确认放弃后，**必须由主 Agent 在同一轮会话收尾中立即清理**。
-2. **安全清理流程**：
-   ```bash
-   # 1. 确认 worktree 中无未保存的重要更改
-   git -C <worktree-path> status --porcelain
-   # 2. 移除 worktree
-   git worktree remove --force <worktree-path>
-   # 3. 修剪并核查 worktree 列表
-   git worktree prune
-   git worktree list
-   # 4. 若父级临时目录为空，则一并移除
-   rmdir ~/workspace/worktrees/<repo> 2>/dev/null || true
-   ```
-3. **清理验证底线**：
-   - 任务结束时，`git worktree list` 输出中除主检出（Main Worktree）外，**其他条目数必须为 0**。
-   - 严禁将 Worktree 作为预览环境、临时草稿或跨会话备份长期搁置。
+1. **零敏感信息泄露**：严禁在日志、API/CLI 输出、报错信息、测试夹具或提交记录中硬编码或暴露任何 Token、API Key、Cookie、私钥、密码、URL Query Secret 或真实私有主机路径/凭据文件。
+2. **统一脱敏出口**：所有配置值、URL、告警与错误信息在对外返回前必须经 `agent_fleet.adapters.sanitize`（`redact_value`、`mask_url`、`sanitize_object`、`is_secret_key`）过滤。
+3. **外部输入边界防护**：严格校验路径安全与 SSRF 拦截；未获用户明确授权，严禁执行会产生远端副作用的实机操作、密钥变更或删除操作。
+4. **物理资源安全**：**本地数据库记录清空 ≠ 远端进程已停止**；共享主机/工作区写操作必须持有原子互斥租约，未验证状态标记为 `unknown`。
+5. **在线存储安全**：运行中 SQLite 备份必须使用原生一致备份 API（严禁裸拷贝活跃 DB）；恢复/迁移须具备离线检测、前置安全快照、原子替换与失败回滚。
 
 ---
 
-## 4. 本地常用工程与验证命令速查
+## 3. 核心接口与工程契约
 
-在执行任何提交或交付前，必须运行相应的验证命令并附上证据：
+- **读操作隔离**：所有 `GET` 及只读 CLI 命令（`runtimes`/`matrix`/`compare`/`quotas`/`daemons`/`tasks list`）必须幂等、零外部网络阻塞、零静默写库；分页/截断参数不得影响底层实体生命周期；外部 Webhook/通知统一走异步持久化 Outbox + 指数退避。
+- **异步长任务 FSM**：派发前持久化初始态，退出时（成功/失败/超时/异常）强制回填终态；终态不可回退；进程重启时将未决任务显式对账为 `unknown`。
+- **CLI Agent-First (AX) 契约**：
+  - 所有子命令统一支持 `--json`（可置于子命令前或后），保证 `stdout` 输出**纯净单文档 JSON**；
+  - `--json` 模式下全部报错（含参数校验错误、状态冲突、内部异常）仅向 `stderr` 输出结构化 JSON（`{"ok": false, "error": {"code", "message", "exit_code", ...}}`），`stdout` 保持为空，且禁止触发阻塞式交互提示；
+  - 语义退出码：`0` 成功，`1` 运行时/存储/状态冲突错误，`2` 参数校验或目标选择器未找到，`130` 中断。
+  - CLI 变更须与 [skills/agent-fleet/SKILL.md](skills/agent-fleet/SKILL.md) 保持 100% 同步。
+- **构建确定性与溯源**：前端安装强制使用 `npm ci`；发布标签须校验 SemVer 并绑定精确 Git SHA，制品注入版本/SHA/构建时间并通过容器冒烟测试。
 
-### 后端测试与静态检查
+---
+
+## 4. 确定性检查、测试与构建命令
+
+Python 静态检查与测试配置统一收敛在 [pyproject.toml](pyproject.toml)，提交前必须全部通过：
+
 ```bash
-# 激活项目虚拟环境或设置 PYTHONPATH
-export PYTHONPATH=backend
+# Python 静态检查（Ruff 护栏）
+.venv/bin/python -m ruff check backend tests scripts
 
-# 运行全量单元测试
-.venv/bin/python -m pytest tests/
+# 后端全量测试（支持并行）
+PYTHONPATH=backend .venv/bin/python -m pytest tests/ -n auto --dist=loadscope -q
 
-# 运行单个针对性测试文件（子 Agent 常用）
-.venv/bin/python -m pytest tests/test_probe.py -v
+# 定向单测（示例）
+PYTHONPATH=backend .venv/bin/python -m pytest tests/test_cli.py -v
 
-# 检查后端 API 路由或 CLI 入口
-.venv/bin/python -m agent_fleet.cli --help
+# CLI 入口与帮助检查
+./scripts/agent-fleet --help
+
+# 前端类型检查与生产构建
+cd web && npm run typecheck && npm run build
+
+# 本地集成 / 开发服务启动
+./start.sh        # 托管 web/dist
+./start.sh --dev  # FastAPI + Vite 热重载
 ```
 
-### 前端类型检查与构建
-```bash
-# 进入前端目录
-cd web
+---
 
-# 静态类型检查（无错误方可提交）
-npm run typecheck
+## 5. 协作与交付规范摘要
 
-# 生产环境静态打包构建（验证 dist/ 产物输出无误）
-npm run build
-```
+完整 Issue/PR 闭环模板、三阶段 Self-Review 清单、有界 2 轮 Review 与 Git Worktree 清理流程已归档至 **[docs/delivery-workflow.md](docs/delivery-workflow.md)**。核心底线：
 
-### 服务启停与自测
-```bash
-# 启动集成服务（FastAPI 自动托管 web/dist）
-./start.sh
-
-# 以开发者模式启动（FastAPI + Vite Dev Server 并发热重载）
-./start.sh --dev
-```
+- **分支与粒度**：一个 Issue 对应一个小而可验收的 PR；从最新 `main` 切出命名分支，不夹带无关格式化变动。
+- **子 Agent 红线**：按文件正交拆分（每次 ≤2–3 个）；子 Agent **严禁**自行 `git commit`/`git push`、重启服务或越界改文件。
+- **高风险 Review 与收尾**：涉及鉴权、数据库迁移、多机长连接或对外契约须过只读 Reviewer（仅 P0/P1 阻断，最多 2 轮收敛）；任务结束时 `git worktree list` 除主工作区外须清零。

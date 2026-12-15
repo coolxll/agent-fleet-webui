@@ -1,5 +1,4 @@
 import subprocess
-import pytest
 
 from agent_fleet import models
 from agent_fleet.db import session_scope
@@ -406,7 +405,7 @@ def test_host_connectivity_with_custom_ssh_params(fleet_db, monkeypatch):
     host_name = "test-custom-connect-host"
     sqlite_inventory.delete_host(host_name)
 
-    created = sqlite_inventory.create_host(
+    sqlite_inventory.create_host(
         {
             "name": host_name,
             "hostname": "bastion-alias",

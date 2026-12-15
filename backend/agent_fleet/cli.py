@@ -1,26 +1,28 @@
 """Command line entry point.
 
-  python -m agent_fleet.cli sync
-  python -m agent_fleet.cli runtimes
-  python -m agent_fleet.cli probe <runtime-id-or-host>
-  python -m agent_fleet.cli scan [--runtime ID] [--all]
-  python -m agent_fleet.cli matrix [--agent NAME] [--host NAME]
-  python -m agent_fleet.cli compare <host_a> <host_b> --agent NAME
-  python -m agent_fleet.cli quotas [--agent NAME]
-  python -m agent_fleet.cli tasks list [--status STATUS]
-  python -m agent_fleet.cli tasks create --title TITLE [--description TEXT] [--target-host HOST] [--agent NAME]
-  python -m agent_fleet.cli daemons [--host NAME]
-  python -m agent_fleet.cli backup [--output-dir DIR] [--filename NAME] [--overwrite]
-  python -m agent_fleet.cli restore <backup-path> [--target-db PATH] [--force]
+  agent-fleet [--json] sync
+  agent-fleet [--json] runtimes
+  agent-fleet [--json] probe <runtime-id-or-host> [--key KEY]
+  agent-fleet [--json] scan [--runtime ID] [--host NAME]
+  agent-fleet [--json] matrix [--agent NAME] [--host NAME] [--include-disabled]
+  agent-fleet [--json] compare <host_a> <host_b> --agent NAME
+  agent-fleet [--json] quotas [--agent NAME] [--include-disabled]
+  agent-fleet [--json] tasks list [--status STATUS]
+  agent-fleet [--json] tasks create --title TITLE [--description TEXT] [--target-host HOST] [--agent NAME] [--project-path PATH] [--status STATUS]
+  agent-fleet [--json] daemons [--host NAME] [--include-disabled]
+  agent-fleet [--json] backup [--output-dir DIR] [--filename NAME] [--overwrite]
+  agent-fleet [--json] restore <backup-path> [--target-db PATH] [--force]
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+from functools import partial
 import json
 from pathlib import Path
 import sys
+from typing import NoReturn
 
 from sqlalchemy import select
 
@@ -32,15 +34,124 @@ from agent_fleet.herdr_models import HerdrObservation
 from agent_fleet.paseo_models import PaseoObservation
 from agent_fleet.services import diff, magpie_quota, persist, quota_store, task_service
 from agent_fleet.services.backup_service import create_backup
+from agent_fleet.services.inventory_sync import add_local_runtime, sync_inventory
 from agent_fleet.services.restore_service import (
+    BackupValidationError,
+    DatabaseActiveError,
     RestoreError,
+    SchemaIncompatibleError,
     check_target_offline,
     restore_database,
 )
-from agent_fleet.services.inventory_sync import add_local_runtime, sync_inventory
 from agent_fleet.services.scanner import scan_runtime, to_ref
 from agent_fleet.settings import get_settings
 from agent_fleet.task_models import FleetTask, TaskStage
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+EXIT_INTERRUPTED = 130
+
+
+def _argv_requests_json(argv: list[str] | None) -> bool:
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    for tok in tokens:
+        if tok == "--":
+            break
+        if tok == "--json":
+            return True
+    return False
+
+
+def _print_json(data) -> None:
+    print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+
+
+def _sanitize_text(text: str | None) -> str | None:
+    if text is None:
+        return None
+    redacted = sanitize.redact_value(text)
+    if not isinstance(redacted, str):
+        return redacted
+    parts: list[str] = []
+    for tok in redacted.split(" "):
+        stripped = tok.strip("'\"(),;[]{}")
+        if "://" in stripped:
+            masked, changed = sanitize.mask_url(stripped)
+            parts.append(tok.replace(stripped, masked) if changed and masked else tok)
+        elif sanitize.looks_like_secret(stripped):
+            parts.append(tok.replace(stripped, sanitize.REDACTED))
+        else:
+            parts.append(tok)
+    return " ".join(parts)
+
+
+def _emit_error(
+    message: str,
+    *,
+    code: str,
+    exit_code: int,
+    json_mode: bool,
+    command: str | None = None,
+    hint: str | None = None,
+    usage: str | None = None,
+) -> NoReturn:
+    safe_message = _sanitize_text(message) or "command failed"
+    if json_mode:
+        err: dict[str, object] = {
+            "code": code,
+            "message": safe_message,
+            "exit_code": exit_code,
+        }
+        if command:
+            err["command"] = command
+        if hint:
+            err["hint"] = hint
+        if usage:
+            err["usage"] = usage.strip()
+        print(
+            json.dumps({"ok": False, "error": err}, indent=2, ensure_ascii=False),
+            file=sys.stderr,
+        )
+    else:
+        print(f"Error: {safe_message}", file=sys.stderr)
+        if hint:
+            print(f"Hint: {hint}", file=sys.stderr)
+    raise SystemExit(exit_code)
+
+
+class AgentFleetArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser that emits structured JSON errors to stderr under --json."""
+
+    def __init__(self, *args, json_mode: bool = False, **kwargs):
+        self._json_mode = json_mode
+        kwargs.setdefault("formatter_class", argparse.RawDescriptionHelpFormatter)
+        super().__init__(*args, **kwargs)
+
+    def error(self, message: str) -> NoReturn:
+        if self._json_mode:
+            _emit_error(
+                message,
+                code="invalid_arguments",
+                exit_code=EXIT_USAGE,
+                json_mode=True,
+                command=self.prog,
+                usage=self.format_usage(),
+            )
+        super().error(message)
+
+
+def _add_json_flag(parser: argparse.ArgumentParser, *, is_root: bool = False) -> None:
+    kwargs: dict[str, object] = {
+        "action": "store_true",
+        "dest": "json",
+        "help": "Emit pure JSON to stdout and structured JSON errors to stderr",
+    }
+    if is_root:
+        kwargs["default"] = False
+    else:
+        kwargs["default"] = argparse.SUPPRESS
+    parser.add_argument("--json", **kwargs)
 
 
 def _setup():
@@ -54,15 +165,39 @@ def cmd_sync(settings, args):
     out = sync_inventory(settings)
     if settings.include_local_runtime:
         add_local_runtime(settings)
-    print(json.dumps(out, indent=2))
+    _print_json(out)
 
 
 def cmd_runtimes(settings, args):
     with session_scope() as s:
         rows = s.execute(select(models.Runtime)).scalars().all()
+        rows.sort(key=lambda r: ((r.host.name if r.host else ""), r.key or ""))
+        if args.json:
+            items = [
+                {
+                    "id": r.id,
+                    "host": r.host.name if r.host else None,
+                    "key": r.key,
+                    "kind": r.kind,
+                    "transport": r.transport,
+                    "target": r.ssh_alias or r.ssh_host or None,
+                    "ssh_alias": r.ssh_alias,
+                    "ssh_host": r.ssh_host,
+                    "enabled": bool(r.enabled),
+                    "host_enabled": bool(r.host.enabled) if r.host else None,
+                    "reachable": r.reachable,
+                    "last_scan_at": models.iso_utc(r.last_scan_at),
+                    "last_success_at": models.iso_utc(r.last_success_at),
+                }
+                for r in rows
+            ]
+            _print_json({"count": len(items), "runtimes": items})
+            return
+
         for r in rows:
+            host_name = r.host.name if r.host else "?"
             print(
-                f"{r.id}  {r.host.name}/{r.key:<16} kind={r.kind:<8} "
+                f"{r.id}  {host_name}/{r.key:<16} kind={r.kind:<8} "
                 f"transport={r.transport:<6} target={r.ssh_alias or r.ssh_host or '-'}"
                 f" enabled={r.enabled}"
             )
@@ -87,24 +222,24 @@ async def _probe(ref, settings):
 def cmd_probe(settings, args):
     ref = _resolve_runtime(args)
     if ref is None:
-        print("runtime not found", file=sys.stderr)
-        raise SystemExit(2)
+        _emit_error(
+            f"runtime not found: {args.target}",
+            code="not_found",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="probe",
+        )
     result = asyncio.run(_probe(ref, settings))
-    print(json.dumps(_result_json(result), indent=2, default=str))
+    _print_json(_result_json(result))
 
 
 def _result_json(result):
-    return {
-        "runtime_id": result.runtime_id,
-        "ok": result.ok,
-        "error": result.error,
-        "kind": result.kind,
-        "os": result.os_name,
-        "arch": result.arch,
-        "user": result.user,
-        "duration_ms": result.duration_ms,
-        "wsl_distros": result.wsl_distros,
-        "agents": [
+    agents_out = []
+    for a in result.agents:
+        masked_url, _ = (
+            sanitize.mask_url(a.config.base_url) if a.config.base_url else (None, False)
+        )
+        agents_out.append(
             {
                 "agent": a.agent_id,
                 "status": a.detection.status,
@@ -113,18 +248,28 @@ def _result_json(result):
                 "exec_path": a.detection.exec_path,
                 "install_method": a.detection.install_method,
                 "config_status": a.config.parse_status,
-                "model": a.config.model,
-                "provider": a.config.model_provider,
-                "base_url": a.config.base_url,
-                "mcp": a.config.mcp_servers,
-                "skills": a.config.skills,
-                "warnings": a.config.warnings,
+                "model": sanitize.redact_value(a.config.model),
+                "provider": sanitize.redact_value(a.config.model_provider),
+                "base_url": masked_url,
+                "mcp": sanitize.sanitize_object(a.config.mcp_servers),
+                "skills": sanitize.sanitize_object(a.config.skills),
+                "warnings": sanitize.sanitize_object(a.config.warnings or []),
                 "sources": [
                     {"path": s.path, "status": s.status, "size": s.size} for s in a.sources
                 ],
             }
-            for a in result.agents
-        ],
+        )
+    return {
+        "runtime_id": result.runtime_id,
+        "ok": result.ok,
+        "error": _sanitize_text(result.error) if result.error else None,
+        "kind": result.kind,
+        "os": result.os_name,
+        "arch": result.arch,
+        "user": result.user,
+        "duration_ms": result.duration_ms,
+        "wsl_distros": result.wsl_distros,
+        "agents": agents_out,
     }
 
 
@@ -149,12 +294,37 @@ def cmd_scan(settings, args):
         if args.host:
             refs = [r for r in refs if r.host_name == args.host]
     if not refs:
-        print("no matching runtimes", file=sys.stderr)
-        raise SystemExit(2)
+        _emit_error(
+            "no matching runtimes",
+            code="not_found",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="scan",
+        )
     results = asyncio.run(_scan_all(settings, refs))
+    if args.json:
+        items = [
+            {
+                "host": ref.host_name,
+                "runtime_key": ref.key,
+                **_result_json(res),
+            }
+            for ref, res in results
+        ]
+        _print_json(
+            {
+                "filters": {"runtime": args.runtime, "host": args.host},
+                "count": len(items),
+                "ok": all(item["ok"] for item in items),
+                "results": items,
+            }
+        )
+        return
+
     for ref, res in results:
-        print(f"--- {ref.host_name}/{ref.key} ok={res.ok} {res.duration_ms}ms {res.error or ''}")
-        print(json.dumps(_result_json(res), indent=2, default=str))
+        safe_err = _sanitize_text(res.error) if res.error else ""
+        print(f"--- {ref.host_name}/{ref.key} ok={res.ok} {res.duration_ms}ms {safe_err}")
+        _print_json(_result_json(res))
 
 
 def cmd_backup(settings, args):
@@ -166,15 +336,50 @@ def cmd_backup(settings, args):
             overwrite=args.overwrite,
             settings=settings,
         )
-        print(json.dumps(meta, indent=2))
-    except (FileExistsError, FileNotFoundError, PermissionError, RuntimeError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        raise SystemExit(1)
+        _print_json(meta)
+    except FileExistsError as e:
+        _emit_error(
+            str(e),
+            code="already_exists",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="backup",
+            hint="Pass --overwrite to replace the existing backup file.",
+        )
+    except FileNotFoundError as e:
+        _emit_error(
+            str(e),
+            code="not_found",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="backup",
+        )
+    except PermissionError as e:
+        _emit_error(
+            str(e),
+            code="permission_denied",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="backup",
+        )
+    except RuntimeError as e:
+        _emit_error(
+            str(e),
+            code="backup_failed",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="backup",
+        )
 
 
 def cmd_restore(settings, args):
+    steps: list[str] = []
+
     def _progress(msg: str):
-        print(f"[*] {msg}", file=sys.stderr)
+        if args.json:
+            steps.append(msg)
+        else:
+            print(f"[*] {msg}", file=sys.stderr)
 
     target_path = Path(args.target_db).resolve() if args.target_db else settings.db_path.resolve()
     force = args.force
@@ -182,11 +387,22 @@ def cmd_restore(settings, args):
     if target_path.exists():
         is_offline, reason = check_target_offline(target_path, settings=settings)
         if not is_offline and not force:
+            if args.json:
+                _emit_error(
+                    f"Target database appears to be active: {reason}",
+                    code="database_active",
+                    exit_code=EXIT_ERROR,
+                    json_mode=True,
+                    command="restore",
+                    hint="Stop the server or pass --force to override active database checks.",
+                )
             print(f"Warning: Target database appears to be active: {reason}", file=sys.stderr)
             if sys.stdin.isatty():
                 try:
                     ans = (
-                        input("Target database may be active. Force restore and replace anyway? [y/N]: ")
+                        input(
+                            "Target database may be active. Force restore and replace anyway? [y/N]: "
+                        )
                         .strip()
                         .lower()
                     )
@@ -194,16 +410,16 @@ def cmd_restore(settings, args):
                         force = True
                     else:
                         print("Restore aborted by user.", file=sys.stderr)
-                        raise SystemExit(1)
+                        raise SystemExit(EXIT_ERROR)
                 except (EOFError, KeyboardInterrupt):
                     print("\nRestore aborted.", file=sys.stderr)
-                    raise SystemExit(1)
+                    raise SystemExit(EXIT_ERROR)
             else:
                 print(
                     "Error: Target database is active. Pass --force to override in non-interactive mode.",
                     file=sys.stderr,
                 )
-                raise SystemExit(1)
+                raise SystemExit(EXIT_ERROR)
 
     try:
         result = restore_database(
@@ -213,14 +429,51 @@ def cmd_restore(settings, args):
             settings=settings,
             progress_callback=_progress,
         )
-        print(json.dumps(result, indent=2))
-    except (RestoreError, FileNotFoundError, ValueError, RuntimeError) as e:
-        print(f"Error: {e}", file=sys.stderr)
-        raise SystemExit(1)
-
-
-def _print_json(data):
-    print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+        if args.json:
+            _print_json({**result, "steps": steps})
+        else:
+            _print_json(result)
+    except DatabaseActiveError as e:
+        _emit_error(
+            str(e),
+            code="database_active",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="restore",
+            hint="Stop the server or pass --force to override active database checks.",
+        )
+    except BackupValidationError as e:
+        _emit_error(
+            str(e),
+            code="backup_invalid",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="restore",
+        )
+    except SchemaIncompatibleError as e:
+        _emit_error(
+            str(e),
+            code="schema_incompatible",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="restore",
+        )
+    except FileNotFoundError as e:
+        _emit_error(
+            str(e),
+            code="not_found",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="restore",
+        )
+    except (RestoreError, ValueError, RuntimeError) as e:
+        _emit_error(
+            str(e),
+            code="restore_failed",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command="restore",
+        )
 
 
 def _matches_host(rt, host_filter: str | None) -> bool:
@@ -326,8 +579,14 @@ def _matrix_cell_compact(inst, rt) -> dict:
 def cmd_matrix(settings, args):
     known_agents = agent_ids()
     if args.agent and args.agent not in known_agents:
-        print(f"unknown agent: {args.agent}", file=sys.stderr)
-        raise SystemExit(2)
+        _emit_error(
+            f"unknown agent: {args.agent}",
+            code="invalid_arguments",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="matrix",
+            hint=f"Known agents: {', '.join(known_agents)}",
+        )
     selected_agents = [args.agent] if args.agent else known_agents
 
     with session_scope() as s:
@@ -409,12 +668,22 @@ def cmd_compare(settings, args):
     with session_scope() as s:
         rt_a = _resolve_runtime_target(s, args.host_a)
         if rt_a is None:
-            print(f"runtime not found: {args.host_a}", file=sys.stderr)
-            raise SystemExit(2)
+            _emit_error(
+                f"runtime not found: {args.host_a}",
+                code="not_found",
+                exit_code=EXIT_USAGE,
+                json_mode=args.json,
+                command="compare",
+            )
         rt_b = _resolve_runtime_target(s, args.host_b)
         if rt_b is None:
-            print(f"runtime not found: {args.host_b}", file=sys.stderr)
-            raise SystemExit(2)
+            _emit_error(
+                f"runtime not found: {args.host_b}",
+                code="not_found",
+                exit_code=EXIT_USAGE,
+                json_mode=args.json,
+                command="compare",
+            )
 
         ia = s.execute(
             select(models.AgentInstallation).where(
@@ -423,11 +692,13 @@ def cmd_compare(settings, args):
             )
         ).scalar_one_or_none()
         if ia is None:
-            print(
+            _emit_error(
                 f"agent '{args.agent}' not found on {rt_a.runtime_identity}",
-                file=sys.stderr,
+                code="not_found",
+                exit_code=EXIT_USAGE,
+                json_mode=args.json,
+                command="compare",
             )
-            raise SystemExit(2)
 
         ib = s.execute(
             select(models.AgentInstallation).where(
@@ -436,11 +707,13 @@ def cmd_compare(settings, args):
             )
         ).scalar_one_or_none()
         if ib is None:
-            print(
+            _emit_error(
                 f"agent '{args.agent}' not found on {rt_b.runtime_identity}",
-                file=sys.stderr,
+                code="not_found",
+                exit_code=EXIT_USAGE,
+                json_mode=args.json,
+                command="compare",
             )
-            raise SystemExit(2)
 
         result = diff.compare_installations(ia, ib)
         for side, rt in (("a", rt_a), ("b", rt_b)):
@@ -652,8 +925,13 @@ def cmd_tasks_list(settings, args):
 def cmd_tasks_create(settings, args):
     title = (args.title or "").strip()
     if not title:
-        print("Error: --title must not be empty", file=sys.stderr)
-        raise SystemExit(2)
+        _emit_error(
+            "--title must not be empty",
+            code="invalid_arguments",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="tasks create",
+        )
 
     goal_parts = []
     if args.description and args.description.strip():
@@ -702,9 +980,18 @@ def cmd_daemons(settings, args):
         paseo_items = []
         for rt in runtimes:
             h_row = s.get(HerdrObservation, rt.id)
-            h_facts = (h_row.facts if h_row and isinstance(h_row.facts, dict) else {})
-            h_age = (now - h_row.last_success_at).total_seconds() if h_row and h_row.last_success_at else None
-            h_stale = not h_row or h_row.checked_at != h_row.last_success_at or h_age is None or h_age > 300
+            h_facts = h_row.facts if h_row and isinstance(h_row.facts, dict) else {}
+            h_age = (
+                (now - h_row.last_success_at).total_seconds()
+                if h_row and h_row.last_success_at
+                else None
+            )
+            h_stale = (
+                not h_row
+                or h_row.checked_at != h_row.last_success_at
+                or h_age is None
+                or h_age > 300
+            )
             herdr_items.append(
                 {
                     "runtime_id": rt.id,
@@ -719,16 +1006,29 @@ def cmd_daemons(settings, args):
                     "last_success_at": models.iso_utc(h_row.last_success_at) if h_row else None,
                     "error_code": h_row.error_code if h_row else None,
                     "error": sanitize.redact_value(h_row.error) if h_row else None,
-                    "workspace_count": len(h_row.workspaces) if h_row and isinstance(h_row.workspaces, list) else 0,
-                    "session_count": len(h_row.sessions) if h_row and isinstance(h_row.sessions, list) else 0,
+                    "workspace_count": (
+                        len(h_row.workspaces) if h_row and isinstance(h_row.workspaces, list) else 0
+                    ),
+                    "session_count": (
+                        len(h_row.sessions) if h_row and isinstance(h_row.sessions, list) else 0
+                    ),
                     "sessions_status": h_row.sessions_status if h_row else "unknown",
                 }
             )
 
             p_row = s.get(PaseoObservation, rt.id)
-            p_facts = (p_row.facts if p_row and isinstance(p_row.facts, dict) else {})
-            p_age = (now - p_row.last_success_at).total_seconds() if p_row and p_row.last_success_at else None
-            p_stale = not p_row or p_row.checked_at != p_row.last_success_at or p_age is None or p_age > 300
+            p_facts = p_row.facts if p_row and isinstance(p_row.facts, dict) else {}
+            p_age = (
+                (now - p_row.last_success_at).total_seconds()
+                if p_row and p_row.last_success_at
+                else None
+            )
+            p_stale = (
+                not p_row
+                or p_row.checked_at != p_row.last_success_at
+                or p_age is None
+                or p_age > 300
+            )
             paseo_items.append(
                 {
                     "runtime_id": rt.id,
@@ -743,7 +1043,9 @@ def cmd_daemons(settings, args):
                     "last_success_at": models.iso_utc(p_row.last_success_at) if p_row else None,
                     "error_code": p_row.error_code if p_row else None,
                     "error": sanitize.redact_value(p_row.error) if p_row else None,
-                    "session_count": len(p_row.sessions) if p_row and isinstance(p_row.sessions, list) else 0,
+                    "session_count": (
+                        len(p_row.sessions) if p_row and isinstance(p_row.sessions, list) else 0
+                    ),
                     "sessions_status": p_row.sessions_status if p_row else "unknown",
                 }
             )
@@ -757,79 +1059,259 @@ def cmd_daemons(settings, args):
     )
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog="agent-fleet")
-    sub = p.add_subparsers(dest="cmd", required=True)
+_ROOT_EPILOG = """\
+Examples:
+  agent-fleet runtimes --json
+  agent-fleet matrix --agent codex --json
+  agent-fleet compare local-controller linux-srv-01 --agent claude --json
+  agent-fleet quotas --agent codex --json
+  agent-fleet daemons --host linux-srv-01 --json
+  agent-fleet tasks list --status todo --json
+  agent-fleet tasks create --title "Audit drift" --target-host linux-srv-01 --agent codex --json
+  agent-fleet scan --host linux-srv-01 --json
+  agent-fleet backup --output-dir ./backups --json
+  agent-fleet restore ./backups/fleet_backup.db --force --json
 
-    sub.add_parser("sync").set_defaults(fn=cmd_sync)
-    sub.add_parser("runtimes").set_defaults(fn=cmd_runtimes)
+Exit codes:
+  0   Success
+  1   Runtime, storage, or state error (e.g. active DB, backup/restore failure)
+  2   Invalid CLI arguments, validation error, or unknown selector/target
+  130 Interrupted (SIGINT)
+"""
 
-    pr = sub.add_parser("probe")
-    pr.add_argument("target")
-    pr.add_argument("--key", default="native")
+
+def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
+    subparser_cls = partial(AgentFleetArgumentParser, json_mode=json_mode)
+    p = AgentFleetArgumentParser(
+        prog="agent-fleet",
+        description="Inspect and manage multi-machine AI coding agents with sanitized JSON output.",
+        epilog=_ROOT_EPILOG,
+        json_mode=json_mode,
+    )
+    _add_json_flag(p, is_root=True)
+    sub = p.add_subparsers(dest="cmd", required=True, parser_class=subparser_cls)
+
+    sy = sub.add_parser(
+        "sync",
+        help="Sync host inventory from configured sources into SQLite",
+        epilog="Examples:\n  agent-fleet sync --json",
+    )
+    _add_json_flag(sy)
+    sy.set_defaults(fn=cmd_sync)
+
+    rt = sub.add_parser(
+        "runtimes",
+        help="List known runtimes from local SQLite inventory",
+        epilog="Examples:\n  agent-fleet runtimes\n  agent-fleet runtimes --json",
+    )
+    _add_json_flag(rt)
+    rt.set_defaults(fn=cmd_runtimes)
+
+    pr = sub.add_parser(
+        "probe",
+        help="Run a one-off live probe on a runtime without persisting",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet probe linux-srv-01 --json\n"
+            "  agent-fleet probe workstation-01 --key wsl --json"
+        ),
+    )
+    pr.add_argument("target", help="Runtime id or host name")
+    pr.add_argument("--key", default="native", help="Runtime key when target is a host name")
+    _add_json_flag(pr)
     pr.set_defaults(fn=cmd_probe)
 
-    sc = sub.add_parser("scan")
-    sc.add_argument("--runtime")
-    sc.add_argument("--host")
+    sc = sub.add_parser(
+        "scan",
+        help="Run live probes and persist snapshots into SQLite",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet scan --host linux-srv-01 --json\n"
+            "  agent-fleet scan --runtime <runtime-id> --json"
+        ),
+    )
+    sc.add_argument("--runtime", help="Filter to a single runtime id")
+    sc.add_argument("--host", help="Filter to a single host name")
+    _add_json_flag(sc)
     sc.set_defaults(fn=cmd_scan)
 
-    mx = sub.add_parser("matrix", help="Compact JSON summary of agents x machines")
+    mx = sub.add_parser(
+        "matrix",
+        help="Compact sanitized JSON summary of agents x machines",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet matrix --json\n"
+            "  agent-fleet matrix --agent codex --host linux-srv-01 --json"
+        ),
+    )
     mx.add_argument("--agent", default=None, help="Filter to a single agent id")
     mx.add_argument("--host", default=None, help="Filter to a host name, host/key, or runtime id")
     mx.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    _add_json_flag(mx)
     mx.set_defaults(fn=cmd_matrix)
 
-    cp = sub.add_parser("compare", help="Field-level diff of the same agent across two machines")
+    cp = sub.add_parser(
+        "compare",
+        help="Field-level sanitized diff of the same agent across two machines",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet compare local-controller linux-srv-01 --agent claude --json\n"
+            "  agent-fleet compare workstation-01 workstation-02/wsl --agent codex --json"
+        ),
+    )
     cp.add_argument("host_a", help="First host name, host/key, or runtime id")
     cp.add_argument("host_b", help="Second host name, host/key, or runtime id")
     cp.add_argument("--agent", required=True, help="Agent id to compare")
+    _add_json_flag(cp)
     cp.set_defaults(fn=cmd_compare)
 
-    qt = sub.add_parser("quotas", help="Sanitized JSON summary of quota sources and latest readings")
+    qt = sub.add_parser(
+        "quotas",
+        help="Sanitized JSON summary of quota sources and latest readings",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet quotas --json\n"
+            "  agent-fleet quotas --agent codex --json"
+        ),
+    )
     qt.add_argument("--agent", default=None, help="Filter to a single agent/provider id")
     qt.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    _add_json_flag(qt)
     qt.set_defaults(fn=cmd_quotas)
 
-    tk = sub.add_parser("tasks", help="Inspect and create task board items")
-    tk_sub = tk.add_subparsers(dest="tasks_cmd", required=True)
+    tk = sub.add_parser(
+        "tasks",
+        help="Inspect and create task board items",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet tasks list --status todo --json\n"
+            '  agent-fleet tasks create --title "Fix lock" --target-host linux-srv-01 --json'
+        ),
+    )
+    _add_json_flag(tk)
+    tk_sub = tk.add_subparsers(dest="tasks_cmd", required=True, parser_class=subparser_cls)
 
-    tk_list = tk_sub.add_parser("list", help="List task board items")
-    tk_list.add_argument("--status", choices=task_service.STATUSES, default=None, help="Filter by status")
+    tk_list = tk_sub.add_parser(
+        "list",
+        help="List task board items",
+        epilog="Examples:\n  agent-fleet tasks list --json\n  agent-fleet tasks list --status todo --json",
+    )
+    tk_list.add_argument(
+        "--status", choices=task_service.STATUSES, default=None, help="Filter by status"
+    )
+    _add_json_flag(tk_list)
     tk_list.set_defaults(fn=cmd_tasks_list)
 
-    tk_create = tk_sub.add_parser("create", help="Create a task board item")
+    tk_create = tk_sub.add_parser(
+        "create",
+        help="Create a task board item",
+        epilog=(
+            "Examples:\n"
+            '  agent-fleet tasks create --title "Fix auth race" --target-host linux-srv-01 --agent codex --json'
+        ),
+    )
     tk_create.add_argument("--title", required=True, help="Task title")
     tk_create.add_argument("--description", default="", help="Task description / goal")
     tk_create.add_argument("--target-host", default=None, help="Intended target host name")
     tk_create.add_argument("--agent", default=None, help="Intended agent id")
     tk_create.add_argument("--project-path", default="", help="Project working directory path")
-    tk_create.add_argument("--status", choices=task_service.STATUSES, default="todo", help="Initial task status")
+    tk_create.add_argument(
+        "--status", choices=task_service.STATUSES, default="todo", help="Initial task status"
+    )
+    _add_json_flag(tk_create)
     tk_create.set_defaults(fn=cmd_tasks_create)
 
-    dm = sub.add_parser("daemons", help="Cached JSON summary of Herdr and Paseo daemon observations")
+    dm = sub.add_parser(
+        "daemons",
+        help="Cached JSON summary of Herdr and Paseo daemon observations",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet daemons --json\n"
+            "  agent-fleet daemons --host linux-srv-01 --json"
+        ),
+    )
     dm.add_argument("--host", default=None, help="Filter to a host name, host/key, or runtime id")
     dm.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    _add_json_flag(dm)
     dm.set_defaults(fn=cmd_daemons)
 
-    bk = sub.add_parser("backup", help="Create consistent SQLite backup with integrity check")
-    bk.add_argument("--output-dir", default=None, help="Output directory for backup (default: data/backups/)")
-    bk.add_argument("--filename", default=None, help="Custom filename for the backup (default: fleet_backup_YYYYMMDD_HHMMSS.db)")
+    bk = sub.add_parser(
+        "backup",
+        help="Create consistent SQLite backup with integrity check",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet backup --json\n"
+            "  agent-fleet backup --output-dir ./backups --filename daily.db --overwrite --json"
+        ),
+    )
+    bk.add_argument(
+        "--output-dir", default=None, help="Output directory for backup (default: data/backups/)"
+    )
+    bk.add_argument(
+        "--filename",
+        default=None,
+        help="Custom filename for the backup (default: fleet_backup_YYYYMMDD_HHMMSS.db)",
+    )
     bk.add_argument("--overwrite", action="store_true", help="Overwrite existing backup files")
+    _add_json_flag(bk)
     bk.set_defaults(fn=cmd_backup)
 
-    rs = sub.add_parser("restore", help="Restore SQLite database from verified backup with rollback safety")
+    rs = sub.add_parser(
+        "restore",
+        help="Restore SQLite database from verified backup with rollback safety",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet restore ./backups/fleet_backup.db --json\n"
+            "  agent-fleet restore ./backups/fleet_backup.db --target-db ./data/fleet.db --force --json"
+        ),
+    )
     rs.add_argument("backup_path", help="Path to backup SQLite database file (.db)")
-    rs.add_argument("--target-db", default=None, help="Target SQLite database path (default: configured db_path)")
-    rs.add_argument("--force", action="store_true", help="Bypass target database offline and active WAL checks")
+    rs.add_argument(
+        "--target-db",
+        default=None,
+        help="Target SQLite database path (default: configured db_path)",
+    )
+    rs.add_argument(
+        "--force",
+        action="store_true",
+        help="Bypass target database offline and active WAL checks",
+    )
+    _add_json_flag(rs)
     rs.set_defaults(fn=cmd_restore)
 
+    return p
+
+
+def main(argv=None):
+    json_mode = _argv_requests_json(argv)
+    p = _build_parser(json_mode=json_mode)
     args = p.parse_args(argv)
-    if args.cmd in ("backup", "restore"):
-        settings = get_settings()
-    else:
-        settings = _setup()
-    args.fn(settings, args)
+    args.json = bool(getattr(args, "json", False))
+
+    try:
+        if args.cmd in ("backup", "restore"):
+            settings = get_settings()
+        else:
+            settings = _setup()
+        args.fn(settings, args)
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        _emit_error(
+            "Interrupted by user",
+            code="interrupted",
+            exit_code=EXIT_INTERRUPTED,
+            json_mode=args.json,
+            command=args.cmd,
+        )
+    except Exception as exc:
+        _emit_error(
+            str(exc),
+            code="internal_error",
+            exit_code=EXIT_ERROR,
+            json_mode=args.json,
+            command=args.cmd,
+        )
 
 
 if __name__ == "__main__":

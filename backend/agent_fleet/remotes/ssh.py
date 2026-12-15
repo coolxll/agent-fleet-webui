@@ -8,7 +8,6 @@ aliases and ~/.ssh/config declarations.
 from __future__ import annotations
 
 import re
-from typing import Any
 
 _WSL_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 

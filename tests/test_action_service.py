@@ -6,8 +6,6 @@ import pytest
 
 from agent_fleet.remotes.probe import PATH_BOOTSTRAP
 from agent_fleet.services.action_service import (
-    UPGRADE_RULES,
-    WIN_PATH_BOOTSTRAP,
     build_upgrade_script,
     get_upgrade_task,
 )

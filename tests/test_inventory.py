@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from sqlalchemy import select
 
 from agent_fleet.db import session_scope
@@ -15,7 +17,6 @@ from agent_fleet.inventory import (
 
 
 def test_ansible_yaml_inventory():
-    from pathlib import Path
 
     hosts = load_ansible_inventory(Path("tests/fixtures/inventory/ansible_hosts.yaml"))
     by_name = {h.name: h for h in hosts}
@@ -47,7 +48,6 @@ def test_ansible_ini_inventory(tmp_path):
 
 
 def test_ssh_config_parsing():
-    from pathlib import Path
 
     hosts = load_ssh_config(Path("tests/fixtures/inventory/ssh_config"))
     by_name = {h.name: h for h in hosts}
@@ -85,14 +85,12 @@ def test_project_yaml_with_wsl(tmp_path):
 
 def test_kind_hint_does_not_override_a_probe(fleet_db):
     """A declared kind is a pre-scan guess; the observation wins afterwards."""
-    import datetime as _dt
 
     from agent_fleet import models
     from agent_fleet.services.inventory_sync import sync_inventory
     from agent_fleet.inventory.loader import DiscoveredHost
 
     settings = fleet_db
-    monkey = None
     with session_scope() as s:
         host = models.Host(id=models.new_id(), name="hint-box", inventory_source="project-yaml")
         s.add(host)
@@ -189,7 +187,6 @@ def test_declared_controller_becomes_local_and_prunes_phantom(fleet_db):
         assert mac_rt.transport == "local"
 
 
-from pathlib import Path  # noqa: E402
 
 
 def test_project_yaml_skips_malformed_entries_with_warning(tmp_path, caplog):

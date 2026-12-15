@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
 from agent_fleet.main import app
 from agent_fleet.services import antigravity_quota
-from agent_fleet.settings import Settings
 
 
 @pytest.fixture()

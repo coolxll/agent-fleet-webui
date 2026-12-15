@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 import yaml
 
-from sqlalchemy import select, delete
+from sqlalchemy import select
 from agent_fleet import models
 from agent_fleet.db import session_scope
 from agent_fleet.remotes.ssh import (

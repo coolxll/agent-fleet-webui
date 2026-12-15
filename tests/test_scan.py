@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import datetime
 
-import pytest
 from sqlalchemy import select
 
 from agent_fleet import models
 from agent_fleet.db import session_scope
 from agent_fleet.remotes.executor import ExecResult
 from agent_fleet.services import persist, scan_service
-from agent_fleet.services.scanner import RuntimeRef, probe_runtime, scan_runtime
+from agent_fleet.services.scanner import scan_runtime
 
 TAB = chr(9)
 NL = chr(10)

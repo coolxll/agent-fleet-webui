@@ -12,7 +12,6 @@ from agent_fleet.adapters.base import (
     Detection,
     ParsedConfig,
     ProbeSpec,
-    SourceInfo,
     _load,
     _mask_endpoint,
     _mcp_common,
@@ -71,7 +70,6 @@ class CodexAdapter(AgentAdapter):
                 return Detection(status="unknown", error="no probe data for codex")
             return Detection(status="not_installed")
         version = extract_version(raw) if rc == 0 else None
-        cfg = _read(facts, CONFIG_PATH, "toml")
         return Detection(
             status="installed",
             detected=True,

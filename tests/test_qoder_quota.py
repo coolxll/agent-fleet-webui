@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import json
-from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -194,7 +193,6 @@ def test_free_plan_with_addon_does_not_display_nonexistent_zero_capacity_pool(mo
 
 @pytest.mark.parametrize('payload', [{}, {'code': 401}, {'userQuota': {'total': 100, 'used': float('nan')}}])
 def test_invalid_usage_is_not_shown_as_successful_zero_balance(monkeypatch, payload):
-    from agent_fleet.services.quota_providers import QuotaProviderError
     with pytest.raises(QuotaProviderError):
         fetch_usage(monkeypatch, payload)
 

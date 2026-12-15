@@ -14,7 +14,6 @@ from agent_fleet.services.backup_service import create_backup
 from agent_fleet.services.restore_service import (
     BackupValidationError,
     DatabaseActiveError,
-    RestoreError,
     SchemaIncompatibleError,
     check_target_offline,
     get_max_known_schema_version,
@@ -22,7 +21,6 @@ from agent_fleet.services.restore_service import (
     restore_database,
     validate_backup_for_restore,
 )
-from agent_fleet.settings import get_settings
 
 
 def _create_sample_db(db_path: Path, rows: list[tuple[int, str]], schema_version: int = 1):
@@ -42,7 +40,7 @@ def test_restore_success_flow(tmp_path: Path):
     _create_sample_db(src_db, [(1, "alice"), (2, "bob")], schema_version=1)
 
     backup_dir = tmp_path / "backups"
-    meta = create_backup(
+    create_backup(
         src_path=src_db,
         output_dir=backup_dir,
         filename="fleet_backup_test.db",

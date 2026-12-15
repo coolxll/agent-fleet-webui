@@ -475,7 +475,6 @@ def test_cmd_start_and_stop_slot_semantics(mock_fleet_env):
     env = mock_fleet_env["env"]
     gh_runners_file = mock_fleet_env["gh_runners_file"]
     deleted_log = mock_fleet_env["deleted_log"]
-    ssh_log = mock_fleet_env["ssh_log"]
 
     # 1. 尝试单独停止一个处于 busy 状态的 runner
     gh_runners_file.write_text(

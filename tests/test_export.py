@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 
-from agent_fleet.db import session_scope
 from agent_fleet.services.export import build_export
 from agent_fleet.services.scanner import scan_runtime
 from test_scan import FakeRunner, _codex_stream, _make_runtime, _ref

@@ -24,7 +24,7 @@ from agent_fleet.adapters.base import (
     extract_version,
     guess_install_method,
 )
-from agent_fleet.adapters.sanitize import is_secret_key, scrub_env
+from agent_fleet.adapters.sanitize import scrub_env
 from agent_fleet.remotes.probe import BinProbe
 
 SETTINGS_PATH = "~/.claude/settings.json"
