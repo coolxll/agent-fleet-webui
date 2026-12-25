@@ -597,6 +597,109 @@ export type NotificationConfigUpdate = {
   base_url?: string | null
 }
 
+export type UsageMetrics = {
+  requests: number
+  ok_requests: number
+  error_requests: number
+  error_rate: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  reasoning_tokens: number
+  total_tokens: number
+  billable_tokens: number
+  cache_hit_rate: number
+  avg_ms: number | null
+  avg_ttft_ms: number | null
+  share?: number
+}
+
+export type UsageDailyPoint = UsageMetrics & {
+  day: string
+}
+
+export type UsageMachineRow = UsageMetrics & {
+  runtime_id: string
+  host: string
+  runtime_key: string
+  kind: string
+  label: string
+  sync_status: 'ok' | 'missing' | 'error' | 'never' | string
+  computer_id: string | null
+  source_path: string | null
+  records_scanned: number
+  last_record_at: string | null
+  last_sync_at: string | null
+  last_error: string | null
+}
+
+export type UsageModelRow = UsageMetrics & {
+  model: string
+  provider: string
+}
+
+export type UsageProviderRow = UsageMetrics & {
+  provider: string
+}
+
+export type UsageAgentRow = UsageMetrics & {
+  agent: string
+}
+
+export type UsageSummary = {
+  window: {
+    days: number | null
+    start_day: string | null
+    end_day: string | null
+    tz_offset_minutes: number
+  }
+  last_sync_at: string | null
+  totals: UsageMetrics & {
+    active_machines: number
+    synced_machines: number
+    total_machines: number
+  }
+  daily: UsageDailyPoint[]
+  by_machine: UsageMachineRow[]
+  by_model: UsageModelRow[]
+  by_provider: UsageProviderRow[]
+  by_agent: UsageAgentRow[]
+  filters: {
+    machines: {
+      runtime_id: string
+      host: string
+      runtime_key: string
+      label: string
+      kind: string
+    }[]
+    providers: string[]
+    agents: string[]
+  }
+}
+
+export type UsageSyncResponse = {
+  ok: boolean
+  days: number
+  tz_offset_minutes: number
+  total_runtimes: number
+  synced: number
+  missing: number
+  errors: number
+  synced_at: string | null
+  results: {
+    runtime_id: string
+    host: string
+    runtime_key: string
+    status: string
+    records_scanned: number
+    buckets: number
+    computer_id: string | null
+    last_record_at: string | null
+    error: string | null
+  }[]
+}
+
 export const api = {
   agents: () => get<{ agents: AgentMeta[] }>('/agents'),
   overview: () => get<Overview>('/overview'),
@@ -635,6 +738,28 @@ export const api = {
   refreshQuotaAccount: (id: string) =>
     post<ImportedQuotaAccount>('/quota-accounts/' + id + '/refresh'),
   deleteQuotaAccount: (id: string) => del<{ ok: boolean }>('/quota-accounts/' + id),
+  usage: (params?: {
+    days?: number
+    runtime_id?: string
+    host?: string
+    provider?: string
+    model?: string
+    agent?: string
+    include_disabled?: boolean
+  }) => {
+    const q = new URLSearchParams()
+    if (params?.days !== undefined) q.set('days', String(params.days))
+    if (params?.runtime_id) q.set('runtime_id', params.runtime_id)
+    if (params?.host) q.set('host', params.host)
+    if (params?.provider) q.set('provider', params.provider)
+    if (params?.model) q.set('model', params.model)
+    if (params?.agent) q.set('agent', params.agent)
+    if (params?.include_disabled) q.set('include_disabled', 'true')
+    const qs = q.toString()
+    return get<UsageSummary>('/usage' + (qs ? '?' + qs : ''))
+  },
+  syncUsage: (payload?: { days?: number; runtime_ids?: string[]; include_disabled?: boolean }) =>
+    post<UsageSyncResponse>('/usage/sync', payload || {}),
   scans: () => get<{ runs: any[] }>('/scans'),
   snapshots: (runtimeId?: string, limit = 100) => {
     const q = new URLSearchParams()

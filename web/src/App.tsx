@@ -5,6 +5,7 @@ import AgentsView from './views/AgentsView'
 import Matrix from './views/Matrix'
 import SessionsView from './views/SessionsView'
 import QuotasView from './views/QuotasView'
+import UsageView from './views/UsageView'
 import TaskBoardView from './views/TaskBoardView'
 import DaemonsView from './views/DaemonsView'
 import SettingsModal from './components/SettingsModal'
@@ -14,7 +15,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { useI18n } from './i18n'
 import { UpgradesProvider, useUpgrades } from './context/UpgradesContext'
 
-type ViewTab = 'machines' | 'agents' | 'quotas' | 'matrix' | 'sessions' | 'tasks' | 'daemons' | 'paseo'
+type ViewTab = 'machines' | 'agents' | 'quotas' | 'usage' | 'matrix' | 'sessions' | 'tasks' | 'daemons' | 'paseo'
 
 function AppShell({
   toast,
@@ -177,6 +178,12 @@ function AppShell({
               🪙 {t('nav.quotas')}
             </button>
             <button
+              className={tab === 'usage' ? 'active' : ''}
+              onClick={() => handleTabSwitch('usage')}
+            >
+              📊 {t('nav.usage')}
+            </button>
+            <button
               className={tab === 'matrix' ? 'active' : ''}
               onClick={() => handleTabSwitch('matrix')}
             >
@@ -301,6 +308,7 @@ function AppShell({
         {tab === 'sessions' && <SessionsView setToast={setToast} />}
         {tab === 'tasks' && <TaskBoardView refreshSignal={refreshSignal} setToast={setToast} />}
         {tab === 'quotas' && <QuotasView refreshSignal={refreshSignal} />}
+        {tab === 'usage' && <UsageView refreshSignal={refreshSignal} setToast={setToast} />}
         {tab === 'matrix' && <Matrix refreshSignal={refreshSignal} />}
       </main>
 

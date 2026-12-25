@@ -49,7 +49,7 @@ def get_engine():
 
 def create_all():
     from agent_fleet import models  # noqa: F401 - registers tables
-    from agent_fleet import herdr_models, paseo_models, task_models  # noqa: F401 - feature tables
+    from agent_fleet import herdr_models, paseo_models, task_models, usage_models  # noqa: F401 - feature tables
 
     engine = get_engine()
     Base.metadata.create_all(engine)

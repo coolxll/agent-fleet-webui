@@ -7,6 +7,7 @@
   agent-fleet [--json] matrix [--agent NAME] [--host NAME] [--include-disabled]
   agent-fleet [--json] compare <host_a> <host_b> --agent NAME
   agent-fleet [--json] quotas [--agent NAME] [--include-disabled]
+  agent-fleet [--json] usage [--days N] [--host NAME] [--provider NAME] [--model NAME] [--agent NAME] [--sync] [--sync-days N] [--include-disabled]
   agent-fleet [--json] tasks list [--status STATUS]
   agent-fleet [--json] tasks create --title TITLE [--description TEXT] [--target-host HOST] [--agent NAME] [--project-path PATH] [--status STATUS]
   agent-fleet [--json] daemons [--host NAME] [--include-disabled]
@@ -34,7 +35,7 @@ from agent_fleet.adapters.registry import agent_ids
 from agent_fleet.db import create_all, init_engine, session_scope
 from agent_fleet.herdr_models import HerdrObservation
 from agent_fleet.paseo_models import PaseoObservation
-from agent_fleet.services import diff, magpie_quota, persist, quota_store, task_service
+from agent_fleet.services import diff, magpie_quota, persist, quota_store, task_service, usage_service
 from agent_fleet.services.backup_service import create_backup
 from agent_fleet.services.inventory_sync import add_local_runtime, sync_inventory
 from agent_fleet.services.restore_service import (
@@ -1062,12 +1063,90 @@ def cmd_daemons(settings, args):
     )
 
 
+def _fmt_tokens(n: int) -> str:
+    if n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.2f}B"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.2f}M"
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K"
+    return str(n)
+
+
+def cmd_usage(_settings, args):
+    if args.days is not None and (args.days < 0 or args.days > 365):
+        _emit_error(
+            "--days must be between 0 (all-time) and 365",
+            code="invalid_arguments",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="usage",
+        )
+    if args.sync_days < 1 or args.sync_days > usage_service.MAX_SYNC_DAYS:
+        _emit_error(
+            f"--sync-days must be between 1 and {usage_service.MAX_SYNC_DAYS}",
+            code="invalid_arguments",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="usage",
+        )
+
+    sync_result = None
+    if args.sync:
+        sync_result = asyncio.run(
+            usage_service.sync_usage(
+                days=args.sync_days,
+                include_disabled=args.include_disabled,
+            )
+        )
+
+    summary = usage_service.get_usage_summary(
+        days=args.days if args.days and args.days > 0 else None,
+        host=args.host,
+        provider=args.provider,
+        model=args.model,
+        agent=args.agent,
+        include_disabled=args.include_disabled,
+    )
+    if sync_result is not None:
+        summary["sync"] = sync_result
+
+    if args.json:
+        _print_json(summary)
+        return
+
+    w = summary["window"]
+    t = summary["totals"]
+    label = f"last {w['days']}d ({w['start_day']}..{w['end_day']})" if w["days"] else "all-time"
+    print(f"Fleet Magpie Usage — {label}")
+    print(
+        f"  Total tokens: {_fmt_tokens(t['total_tokens'])} "
+        f"(in={_fmt_tokens(t['input_tokens'])}, out={_fmt_tokens(t['output_tokens'])}, "
+        f"cache_read={_fmt_tokens(t['cache_read_tokens'])}, reasoning={_fmt_tokens(t['reasoning_tokens'])})"
+    )
+    print(
+        f"  Requests: {t['requests']:,} (ok={t['ok_requests']:,}, err={t['error_requests']:,}, "
+        f"cache_hit={t['cache_hit_rate'] * 100:.1f}%, "
+        f"machines={t['active_machines']}/{t['total_machines']})"
+    )
+    if summary["by_machine"]:
+        print("\nBy Machine:")
+        for m in summary["by_machine"]:
+            print(
+                f"  {m['host']:16s}  sync={m['sync_status']:7s}  "
+                f"req={m['requests']:6d}  total={_fmt_tokens(m['total_tokens']):>8s}  "
+                f"in={_fmt_tokens(m['input_tokens']):>7s}  out={_fmt_tokens(m['output_tokens']):>7s}"
+            )
+
+
 _ROOT_EPILOG = """\
 Examples:
   agent-fleet runtimes --json
   agent-fleet matrix --agent codex --json
   agent-fleet compare local-controller linux-srv-01 --agent claude --json
   agent-fleet quotas --agent codex --json
+  agent-fleet usage --days 7 --json
+  agent-fleet usage --sync --days 7 --json
   agent-fleet daemons --host linux-srv-01 --json
   agent-fleet tasks list --status todo --json
   agent-fleet tasks create --title "Audit drift" --target-host linux-srv-01 --agent codex --json
@@ -1181,6 +1260,32 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
     qt.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
     _add_json_flag(qt)
     qt.set_defaults(fn=cmd_quotas)
+
+    us = sub.add_parser(
+        "usage",
+        help="Aggregated multi-host Magpie token and request usage statistics",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet usage --days 7 --json\n"
+            "  agent-fleet usage --sync --days 7 --json\n"
+            "  agent-fleet usage --host corp172-dev --days 30 --json"
+        ),
+    )
+    us.add_argument("--days", type=int, default=7, help="Lookback window in days (default: 7; 0 = all-time)")
+    us.add_argument("--host", default=None, help="Filter to a host name, host/key, or runtime id")
+    us.add_argument("--provider", default=None, help="Filter to a single provider")
+    us.add_argument("--model", default=None, help="Filter to a single model")
+    us.add_argument("--agent", default=None, help="Filter to a single client agent")
+    us.add_argument("--sync", action="store_true", help="Sync fresh usage.jsonl aggregates from fleet machines first")
+    us.add_argument(
+        "--sync-days",
+        type=int,
+        default=usage_service.DEFAULT_SYNC_DAYS,
+        help=f"Lookback window in days when --sync is used (default: {usage_service.DEFAULT_SYNC_DAYS}, max: {usage_service.MAX_SYNC_DAYS})",
+    )
+    us.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    _add_json_flag(us)
+    us.set_defaults(fn=cmd_usage)
 
     tk = sub.add_parser(
         "tasks",

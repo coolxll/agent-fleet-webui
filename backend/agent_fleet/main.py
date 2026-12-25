@@ -16,6 +16,7 @@ from agent_fleet.api.daemon_routes import router as daemon_router
 from agent_fleet.api.paseo_routes import router as paseo_router
 from agent_fleet.api.task_routes import router as task_router
 from agent_fleet.api.quota_source_routes import router as quota_source_router
+from agent_fleet.api.usage_routes import router as usage_router
 from agent_fleet.api.auth import router as auth_router, APIAuthMiddleware
 from agent_fleet.db import create_all, init_engine
 from agent_fleet.services.inventory_sync import add_local_runtime
@@ -102,6 +103,7 @@ def create_app(web_dist: Path | None = None) -> FastAPI:
     application.include_router(paseo_router, prefix="/api")
     application.include_router(task_router, prefix="/api")
     application.include_router(quota_source_router, prefix="/api")
+    application.include_router(usage_router, prefix="/api")
 
     if dist_dir.is_dir():
         resolved_web_dist = dist_dir.resolve()

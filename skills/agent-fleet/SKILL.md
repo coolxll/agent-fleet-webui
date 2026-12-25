@@ -88,7 +88,18 @@ agent-fleet quotas --include-disabled --json
 
 Check `min_remaining_fraction` and account `status` to avoid dispatching work to exhausted or errored accounts.
 
-### 5. Cached Daemon Status (`daemons`)
+### 5. Fleet Usage Statistics (`usage`)
+
+Inspect multi-host Magpie token and request usage aggregated across all machines (read-only from SQLite by default; pass `--sync` to collect fresh `usage.jsonl` aggregates over SSH/local):
+
+```bash
+agent-fleet usage --days 7 --json
+agent-fleet usage --days 30 --host linux-srv-01 --json
+agent-fleet usage --provider codex --days 7 --json
+agent-fleet usage --sync --days 7 --json
+```
+
+### 6. Cached Daemon Status (`daemons`)
 
 Inspect cached Herdr and Paseo daemon health, versions, workspace/session counts, and staleness:
 
@@ -97,7 +108,7 @@ agent-fleet daemons --json
 agent-fleet daemons --host linux-srv-01 --include-disabled --json
 ```
 
-### 6. Task Board (`tasks`)
+### 7. Task Board (`tasks`)
 
 List or create task board items (`tasks list` is read-only; `tasks create` persists to local SQLite):
 
