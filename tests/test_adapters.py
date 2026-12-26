@@ -222,9 +222,11 @@ def test_claude_channel_parsed():
         json.dumps({"autoUpdatesChannel": "stable", "effortLevel": "high"}),
         json.dumps({"mcpServers": {}}),
     )
+    facts.ls["~/.claude/agents"] = [("cua-driver.md", "f"), ("proxyman.md", "f")]
     res = get_adapter("claude").run(facts)
     assert res.config.settings.get("channel") == "stable"
     assert res.config.settings.get("autoUpdatesChannel") == "stable"
+    assert res.config.settings.get("subagents") == ["cua-driver", "proxyman"]
     assert "autoUpdatesChannel" not in res.config.unsupported_fields
 
 
@@ -367,6 +369,40 @@ def test_hermes_installed_and_parsed():
     assert names == ["fixture-hermes-mcp"]
     assert cfg.mcp_servers[0]["env_keys"] == ["HERMES_TOKEN"]
     assert_clean(res.config.sanitized)
+
+
+def test_hermes_and_pi_discover_skills_plugins_and_extensions():
+    h_facts = make_facts(
+        files={"~/.hermes/config.yaml": ("ok", fixture_text("hermes", "config.yaml"))},
+        ls={"~/.hermes/plugins": [("agy-subagent", "d"), ("search-gateway", "d")]},
+        skills={
+            "~/.hermes/skills": [
+                {"name": "herdr", "path": "herdr", "skill_file": "~/.hermes/skills/herdr/SKILL.md"},
+                {"name": "devops-category", "path": "devops-category", "skill_file": ""},
+            ]
+        },
+        probed={"hermes:hermes"},
+    )
+    h_cfg = get_adapter("hermes").run(h_facts).config
+    assert [s["name"] for s in h_cfg.skills] == ["herdr"]
+    assert h_cfg.settings["plugins"] == ["agy-subagent", "search-gateway"]
+
+    p_facts = make_facts(
+        files={
+            "~/.pi/agent/settings.json": ("ok", fixture_text("pi", "settings.json")),
+            "~/.pi/agent/models.json": ("ok", fixture_text("pi", "models.json")),
+        },
+        ls={"~/.pi/agent/extensions": [("magpie.ts", "f"), ("magpie.ts.bak-20261205", "f")]},
+        skills={
+            "~/.pi/agent/skills": [
+                {"name": "pi-skill", "path": "pi-skill", "skill_file": "~/.pi/agent/skills/pi-skill/SKILL.md"}
+            ]
+        },
+        probed={"pi:pi"},
+    )
+    p_cfg = get_adapter("pi").run(p_facts).config
+    assert [s["name"] for s in p_cfg.skills] == ["pi-skill"]
+    assert p_cfg.settings["extensions"] == ["magpie.ts"]
 
 
 def test_hermes_broken_yaml():

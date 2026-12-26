@@ -44,8 +44,12 @@ def test_multi_arg_version_commands_are_split_at_run_time():
 def test_drive_absolute_project_paths_are_resolved_not_prefixed_with_home():
     spec = ProbeSpec(files=["C:/Users/me/repo/.claude/settings.json"])
     script = "\n".join(build_windows_probe_script(spec, header=False))
-    assert "function rp($k)" in script
-    assert "$p = (rp $k)" in script
+    assert "function _rp($k)" in script
+    assert "$p = (_rp $k)" in script
+    # Never invoke `rp` — in Windows PowerShell `rp` is a built-in AllScope alias
+    # for Remove-ItemProperty, which outranks functions!
+    assert "function rp(" not in script
+    assert "(rp " not in script
     # Home-relative paths are the only ones resolved against $HOME.
     assert "if ($k.StartsWith('~/'))" in script
     assert "if ($k -match '^[A-Za-z]:')" in script

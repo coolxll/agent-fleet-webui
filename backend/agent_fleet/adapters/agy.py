@@ -62,7 +62,14 @@ OLD_SKILLS = "~/.gemini/antigravity/skills"
 # Shared with Gemini CLI; never moved, always read.
 MCP_SHARED_PATH = "~/.gemini/config/mcp_config.json"
 SHARED_SKILLS = "~/.gemini/config/skills"
+GEMINI_SKILLS = "~/.gemini/skills"
 AGENTS_SKILLS = "~/.agents/skills"
+
+# Global AGY plugins & subagents.
+PLUGINS_DIR = "~/.gemini/config/plugins"
+SUBAGENTS_DIR = "~/.gemini/config/agents"
+AGY_FAST_PLUGIN_MCP_PATH = "~/.gemini/config/plugins/agy-fast/mcp_config.json"
+CHROME_DEVTOOLS_PLUGIN_SKILLS = "~/.gemini/config/plugins/chrome-devtools-plugin/skills"
 
 # agy-swap (multi-account quota manager for the Antigravity CLI) stores its
 # account registry next to the CLI tree. The file also contains credential
@@ -299,11 +306,20 @@ class AntigravityAdapter(AgentAdapter):
                 CLI_MCP_PATH,
                 OLD_MCP_PATH,
                 MCP_SHARED_PATH,
+                AGY_FAST_PLUGIN_MCP_PATH,
                 STATE_PATH,
                 AGY_SWAP_ACCOUNTS_PATH,
                 AGY_SWAP_CONFIG_PATH,
             ],
-            skill_dirs=[CLI_SKILLS, SHARED_SKILLS, OLD_SKILLS, AGENTS_SKILLS],
+            dirs=[PLUGINS_DIR, SUBAGENTS_DIR],
+            skill_dirs=[
+                CLI_SKILLS,
+                SHARED_SKILLS,
+                GEMINI_SKILLS,
+                OLD_SKILLS,
+                AGENTS_SKILLS,
+                CHROME_DEVTOOLS_PLUGIN_SKILLS,
+            ],
         )
 
     def detect(self, facts) -> Detection:
@@ -353,7 +369,10 @@ class AntigravityAdapter(AgentAdapter):
 
     def _skill_dirs(self, facts) -> list:
         if cli_layout(facts):
-            return [CLI_SKILLS, SHARED_SKILLS, AGENTS_SKILLS]
+            dirs = [CLI_SKILLS, SHARED_SKILLS, GEMINI_SKILLS, AGENTS_SKILLS]
+            if _exists(facts, CHROME_DEVTOOLS_PLUGIN_SKILLS, kind="dir"):
+                dirs.append(CHROME_DEVTOOLS_PLUGIN_SKILLS)
+            return dirs
         return [OLD_SKILLS, AGENTS_SKILLS]
 
     def scope_report(self, sources, project_roots=None) -> list:
@@ -429,6 +448,48 @@ class AntigravityAdapter(AgentAdapter):
                 if isinstance(entry, dict) and entry.get("disabled"):
                     item["enabled"] = False
                 cfg.mcp_servers.append(item)
+
+        # Plugin-bundled MCP servers (e.g. agy-fast).
+        plugin_mcp_src = _read(
+            facts, AGY_FAST_PLUGIN_MCP_PATH, "jsonc", scope="plugin", kind="plugin_mcp"
+        )
+        if plugin_mcp_src.usable:
+            try:
+                pdata = _load(plugin_mcp_src)
+                pservers = pdata.get("mcpServers") if isinstance(pdata, dict) else None
+                if isinstance(pservers, dict):
+                    for name, entry in list(pservers.items())[:20]:
+                        full_name = f"agy-fast_{name}"
+                        item = (
+                            _mcp_common(entry, full_name)
+                            if isinstance(entry, dict)
+                            else {"name": full_name}
+                        )
+                        item["scope"] = "plugin"
+                        item["source"] = AGY_FAST_PLUGIN_MCP_PATH
+                        if isinstance(entry, dict) and entry.get("disabled"):
+                            item["enabled"] = False
+                        cfg.mcp_servers.append(item)
+            except Exception as exc:
+                cfg.warnings.append(
+                    f"{AGY_FAST_PLUGIN_MCP_PATH}: {type(exc).__name__}: {exc}"[:300]
+                )
+
+        plugins = sorted(
+            n
+            for n, kind in facts.ls.get(PLUGINS_DIR, [])
+            if kind == "d" and not n.startswith(".")
+        )[:40]
+        if plugins:
+            cfg.settings["plugins"] = plugins
+
+        subagents = sorted(
+            n[:-3]
+            for n, kind in facts.ls.get(SUBAGENTS_DIR, [])
+            if kind == "f" and n.endswith(".md") and not n.startswith(".")
+        )[:40]
+        if subagents:
+            cfg.settings["subagents"] = subagents
 
         skill_dirs = self._skill_dirs(facts)
         for d in skill_dirs:

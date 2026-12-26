@@ -101,7 +101,7 @@ class ClaudeAdapter(AgentAdapter):
                 )
             ],
             files=[SETTINGS_PATH, GLOBAL_PATH, LOCAL_SETTINGS_PATH],
-            dirs=["~/.claude/plugins"],
+            dirs=["~/.claude/plugins", "~/.claude/agents"],
             skill_dirs=["~/.claude/skills"],
         )
 
@@ -301,8 +301,15 @@ class ClaudeAdapter(AgentAdapter):
         plugins = facts.ls.get("~/.claude/plugins", [])
         if plugins:
             cfg.settings["plugins"] = [
-                n for n, kind in plugins if kind == "d" and not n.startswith(".") 
+                n for n, kind in plugins if kind == "d" and not n.startswith(".")
             ][:40]
+        subagents = sorted(
+            n[:-3]
+            for n, kind in facts.ls.get("~/.claude/agents", [])
+            if kind == "f" and n.endswith(".md") and not n.startswith(".")
+        )[:40]
+        if subagents:
+            cfg.settings["subagents"] = subagents
 
         # ---- status and resolution -------------------------------------
         # Any readable file counts, including ~/.claude.json (MCP servers),

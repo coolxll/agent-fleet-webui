@@ -291,7 +291,17 @@ def build_probe_script(spec: ProbeSpec) -> str:
             '    if [ -f "$_s/SKILL.md" ]; then rec4 skill '
             + _q(p)
             + ' "$_sn" "$_s/SKILL.md"',
-            "    else rec4 skill " + _q(p) + ' "$_sn" ""; fi',
+            "    else",
+            "      _sub_hit=0",
+            '      for _sub in "$_s"*/; do',
+            '        [ -d "$_sub" ] || continue',
+            '        if [ -f "${_sub}SKILL.md" ]; then',
+            "          _sub_hit=1",
+            '          rec4 skill ' + _q(p) + ' "$_sn/$(basename "$_sub")" "${_sub}SKILL.md"',
+            "        fi",
+            "      done",
+            '      [ "$_sub_hit" = "0" ] && rec4 skill ' + _q(p) + ' "$_sn" ""',
+            "    fi",
             "  done",
             "  for _s in " + hp + "/*.md; do",
             '    [ -f "$_s" ] || continue',

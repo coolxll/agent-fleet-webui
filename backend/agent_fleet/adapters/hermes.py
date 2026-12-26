@@ -15,6 +15,7 @@ from agent_fleet.adapters.base import (
     _mask_endpoint,
     _mcp_common,
     _read,
+    _skills_from_dir,
     apply_scope,
     extract_version,
     guess_install_method,
@@ -56,6 +57,8 @@ class HermesAdapter(AgentAdapter):
                 )
             ],
             files=[CONFIG_PATH],
+            dirs=["~/.hermes/plugins"],
+            skill_dirs=["~/.hermes/skills"],
         )
 
     def detect(self, facts) -> Detection:
@@ -153,6 +156,17 @@ class HermesAdapter(AgentAdapter):
         if isinstance(data.get("skills"), dict):
             cfg.settings["skills_configured"] = True
 
+        cfg.skills = [
+            s for s in _skills_from_dir(facts, "~/.hermes/skills") if s.get("has_skill_md")
+        ]
+        plugins = sorted(
+            n
+            for n, kind in facts.ls.get("~/.hermes/plugins", [])
+            if kind == "d" and not n.startswith(".")
+        )[:40]
+        if plugins:
+            cfg.settings["plugins"] = plugins
+
         known = set(SETTING_KEYS) | {
             "model",
             "providers",
@@ -163,7 +177,7 @@ class HermesAdapter(AgentAdapter):
         }
         cfg.unsupported_fields = sorted(set(str(k) for k in data.keys() if k not in known))[:60]
 
-        cfg.parse_status = "parsed" if (cfg.model or cfg.mcp_servers) else "partial"
+        cfg.parse_status = "parsed" if (cfg.model or cfg.mcp_servers or cfg.skills) else "partial"
         apply_scope(cfg, self, sources)
         cfg.sanitized = self._view(cfg)
         return cfg

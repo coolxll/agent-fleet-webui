@@ -17,11 +17,11 @@ CR = "[char]13"
 LF = "[char]10"
 
 # Keep each encoded command comfortably below the ~8k remote limit.
-MAX_CHUNK_CHARS = 2600
+MAX_CHUNK_CHARS = 2200
 
 # A single data block (a loop over files, dirs, ...) must also fit in a chunk
 # together with the header, so its item list is split well below the cap.
-LIST_BUDGET = 1500
+LIST_BUDGET = 1050
 
 
 def _ps_q(s: str) -> str:
@@ -38,8 +38,11 @@ def _ps_list(items) -> str:
 #   C:/Users/x -> C:\Users\x   (drive-absolute, used by project scopes)
 #   /cygdrive/c/Users/x -> c:\Users\x
 # Anything else is taken as-is with forward slashes converted.
+# NOTE: Never name this helper `rp` — in Windows PowerShell `rp` is a built-in
+# AllScope alias for `Remove-ItemProperty`, which outranks functions and throws
+# a ParameterBindingException on every path lookup.
 RESOLVE_FN = [
-    "function rp($k) {",
+    "function _rp($k) {",
     "  if ($k.StartsWith('~/')) { return ($H + $k.Substring(1).Replace('/', $B)) }",
     "  if ($k -match '^[A-Za-z]:') { return $k.Replace('/', $B) }",
     "  return (($k -replace '^/cygdrive/([a-zA-Z])/', '$1:/').Replace('/', $B))",
@@ -98,7 +101,7 @@ def build_windows_probe_script(spec, header=True) -> list:
                 "  $_p = (Get-Command $f[1]).Source",
                 "  if (-not $_p -and $f[2]) {",
                 "    foreach ($c in $f[2].Split(';')) {",
-                "      $cp = (rp $c)",
+                "      $cp = (_rp $c)",
                 "      if (Test-Path -LiteralPath $cp) { $_p = $cp; break }",
                 "    }",
                 "  }",
@@ -120,9 +123,9 @@ def build_windows_probe_script(spec, header=True) -> list:
         blocks.append(
             [
                 "foreach ($k in " + _ps_list(group) + ") {",
-                "  $p = (rp $k)",
+                "  $p = (_rp $k)",
                 "  if (Test-Path -LiteralPath $p -PathType Leaf) {",
-                "    $l = (Get-Item -LiteralPath $p).Length",
+                "    $l = (Get-Item -LiteralPath $p -Force).Length",
                 "    if ($l -gt " + str(MAX_FILE_BYTES) + ") { r4 file $k $l toolarge }",
                 "    else {",
                 "      r4 file $k $l b64",
@@ -141,11 +144,11 @@ def build_windows_probe_script(spec, header=True) -> list:
         blocks.append(
             [
                 "foreach ($k in " + _ps_list(group) + ") {",
-                "  $p = (rp $k)",
+                "  $p = (_rp $k)",
                 "  if (Test-Path -LiteralPath $p -PathType Container) {",
                 "    r3 dir $k dir",
                 "    $n = 0",
-                "    foreach ($e in (Get-ChildItem -LiteralPath $p)) {",
+                "    foreach ($e in (Get-ChildItem -LiteralPath $p -Force)) {",
                 "      $n = $n + 1",
                 "      if ($n -le " + str(MAX_DIR_ENTRIES) + ") {",
                 "        if ($e.PSIsContainer) { r4 ls $k $e.Name d }",
@@ -162,15 +165,17 @@ def build_windows_probe_script(spec, header=True) -> list:
         blocks.append(
             [
                 "foreach ($k in " + _ps_list(group) + ") {",
-                "  $p = (rp $k)",
+                "  $p = (_rp $k)",
                 "  if (Test-Path -LiteralPath $p -PathType Container) {",
                 "    r3 skilldir $k dir",
-                "    foreach ($s in (Get-ChildItem -LiteralPath $p -Directory)) {",
+                "    foreach ($s in (Get-ChildItem -LiteralPath $p -Directory -Force)) {",
+                "      if ($s.Name.StartsWith('.')) { continue }",
                 "      $sf = Join-Path $s.FullName 'SKILL.md'",
                 "      if (Test-Path -LiteralPath $sf) { r4 skill $k $s.Name $sf }",
                 "      else { r4 skill $k $s.Name '' }",
                 "    }",
-                "    foreach ($s in (Get-ChildItem -LiteralPath $p -Filter *.md -File)) {",
+                "    foreach ($s in (Get-ChildItem -LiteralPath $p -Filter *.md -File -Force)) {",
+                "      if ($s.Name.StartsWith('.')) { continue }",
                 "      r4 skill $k $s.Name $s.FullName",
                 "    }",
                 "  } else { r3 skilldir $k missing }",

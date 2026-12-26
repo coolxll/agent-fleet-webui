@@ -131,6 +131,7 @@ def test_agy_installed_and_parsed():
     assert cfg.settings["skills_dirs"] == [
         "~/.gemini/antigravity-cli/skills",
         "~/.gemini/config/skills",
+        "~/.gemini/skills",
         "~/.agents/skills",
     ]
     assert cfg.settings["layout"] == "cli"
@@ -255,6 +256,33 @@ def test_agy_swap_quota_is_parsed_and_credentials_are_dropped():
 def test_agy_swap_quota_absent_is_none():
     res = get_adapter("agy").run(_agy_facts())
     assert res.config.quota is None
+
+
+def test_agy_plugins_subagents_and_gemini_skills_discovered():
+    facts = _agy_facts()
+    facts.files["~/.gemini/config/plugins/agy-fast/mcp_config.json"] = make_facts(
+        files={
+            "~/.gemini/config/plugins/agy-fast/mcp_config.json": (
+                "ok",
+                '{"mcpServers": {"fast": {"command": "node", "args": ["dist/mcp-server.mjs"]}}}',
+            )
+        }
+    ).files["~/.gemini/config/plugins/agy-fast/mcp_config.json"]
+    facts.ls["~/.gemini/config/plugins"] = [("agy-fast", "d"), ("chrome-devtools-plugin", "d")]
+    facts.ls["~/.gemini/config/agents"] = [("cua-driver.md", "f"), ("proxyman.md", "f")]
+    facts.skills["~/.gemini/skills"] = [
+        {"name": "gemini-user-skill", "path": "gemini-user-skill", "skill_file": "x"}
+    ]
+    facts.skills["~/.gemini/config/plugins/chrome-devtools-plugin/skills"] = [
+        {"name": "chrome-devtools", "path": "chrome-devtools", "skill_file": "x"}
+    ]
+    cfg = get_adapter("agy").run(facts).config
+    assert cfg.settings["plugins"] == ["agy-fast", "chrome-devtools-plugin"]
+    assert cfg.settings["subagents"] == ["cua-driver", "proxyman"]
+    assert "gemini-user-skill" in [s["name"] for s in cfg.skills]
+    assert "chrome-devtools" in [s["name"] for s in cfg.skills]
+    plugin_mcp = next(m for m in cfg.mcp_servers if m["name"] == "agy-fast_fast")
+    assert plugin_mcp["scope"] == "plugin"
 
 
 def test_agy_swap_quota_malformed_does_not_break_config():

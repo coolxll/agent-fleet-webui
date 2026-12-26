@@ -17,6 +17,7 @@ from agent_fleet.adapters.base import (
     _load,
     _mask_endpoint,
     _read,
+    _skills_from_dir,
     apply_scope,
     extract_version,
     guess_install_method,
@@ -43,6 +44,8 @@ class PiAdapter(AgentAdapter):
         return ProbeSpec(
             bins=[BinProbe(key="pi:pi", binary="pi", version_args=["--version"])],
             files=[SETTINGS_PATH, MODELS_PATH],
+            dirs=["~/.pi/agent/extensions"],
+            skill_dirs=["~/.pi/agent/skills"],
         )
 
     def detect(self, facts) -> Detection:
@@ -115,7 +118,18 @@ class PiAdapter(AgentAdapter):
         elif m_src:
             cfg.warnings.append(f"{MODELS_PATH}: {m_src.status}")
 
-        cfg.unsupported_fields = ["mcp_servers", "skills"] if not cfg.mcp_servers else []
+        cfg.skills = [
+            s for s in _skills_from_dir(facts, "~/.pi/agent/skills") if s.get("has_skill_md")
+        ]
+        exts = sorted(
+            n
+            for n, _ in facts.ls.get("~/.pi/agent/extensions", [])
+            if not n.startswith(".") and not n.endswith(".bak") and ".bak-" not in n
+        )[:40]
+        if exts:
+            cfg.settings["extensions"] = exts
+
+        cfg.unsupported_fields = ["mcp_servers"] if not cfg.mcp_servers else []
         # Status is decided before apply_scope, which adds its own bookkeeping
         # keys to cfg.settings. "empty" is about the user settings file
         # specifically; the system policy file is normally absent.
