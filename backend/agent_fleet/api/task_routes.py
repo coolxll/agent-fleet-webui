@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent_fleet.services import delivery_service
 from agent_fleet.services import task_service as service
 from agent_fleet.services import github_board_service
 
@@ -60,6 +61,51 @@ class HandoffStart(HandoffPreview):
     preview_hash: str = Field(min_length=64, max_length=64)
 
 
+class TaskDeliveryPayload(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    mode: delivery_service.DeliveryMode = 'local_ff'
+    expected_sha: str = Field(min_length=40, max_length=40)
+    expected_base_sha: str | None = Field(default=None, min_length=40, max_length=40)
+    repo_path: str | None = Field(default=None, max_length=4096)
+    branch: str | None = Field(default=None, max_length=256)
+    target_branch: str | None = Field(default=None, max_length=256)
+    remote_host: str | None = Field(default=None, max_length=256)
+    remote_repo: str | None = Field(default=None, max_length=4096)
+    pr_number: int | None = Field(default=None, ge=1)
+    github_repo: str | None = Field(default=None, max_length=256)
+    delete_branch: bool = False
+    dry_run: bool = False
+    timeout_seconds: int = Field(
+        default=delivery_service.DEFAULT_COMMAND_TIMEOUT_S,
+        ge=delivery_service.MIN_COMMAND_TIMEOUT_S,
+        le=delivery_service.MAX_COMMAND_TIMEOUT_S,
+    )
+
+    @field_validator('mode', mode='before')
+    @classmethod
+    def clean_mode(cls, value):
+        return delivery_service.normalize_mode(value)
+
+
+class StandaloneDeliveryPayload(TaskDeliveryPayload):
+    task_id: str | None = Field(default=None, max_length=300)
+
+
+def invoke_delivery(payload: dict):
+    try:
+        return delivery_service.deliver(payload)
+    except delivery_service.DeliveryError as exc:
+        raise HTTPException(
+            status_code=exc.status,
+            detail={
+                'code': exc.code,
+                'failure_kind': exc.failure_kind,
+                'message': exc.message,
+                'details': exc.details,
+            },
+        ) from exc
+
+
 def invoke(fn, *args):
     try:
         return fn(*args)
@@ -84,6 +130,11 @@ def tasks():
 @router.post('', status_code=201)
 def create(body: TaskCreate):
     return invoke(service.create_task, body.model_dump())
+
+
+@router.post('/deliver')
+def deliver_standalone(body: StandaloneDeliveryPayload):
+    return invoke_delivery(body.model_dump())
 
 
 @router.get('/{task_id}')
@@ -117,6 +168,13 @@ async def handoff(task_id: str, body: HandoffStart):
 @router.post('/{task_id}/cancel')
 async def cancel(task_id: str):
     return await invoke_async(service.cancel_execution, task_id)
+
+
+@router.post('/{task_id}/deliver')
+def deliver_task(task_id: str, body: TaskDeliveryPayload):
+    payload = body.model_dump()
+    payload['task_id'] = task_id
+    return invoke_delivery(payload)
 
 
 # --------------------------------------------------------------------------

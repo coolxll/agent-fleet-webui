@@ -10,6 +10,7 @@
   agent-fleet [--json] usage [--days N] [--host NAME] [--provider NAME] [--model NAME] [--agent NAME] [--sync] [--sync-days N] [--include-disabled]
   agent-fleet [--json] tasks list [--status STATUS]
   agent-fleet [--json] tasks create --title TITLE [--description TEXT] [--target-host HOST] [--agent NAME] [--project-path PATH] [--status STATUS]
+  agent-fleet [--json] tasks deliver --expected-sha SHA [--mode local-ff|pr-squash|pr-merge|pr-rebase] [--task-id ID] [--repo PATH] [--branch BRANCH] [--target-branch BRANCH] [--expected-base-sha SHA] [--remote-host HOST] [--remote-repo PATH] [--pr NUM] [--github-repo OWNER/REPO] [--delete-branch] [--dry-run]
   agent-fleet [--json] daemons [--host NAME] [--include-disabled]
   agent-fleet [--json] backup [--output-dir DIR] [--filename NAME] [--overwrite]
   agent-fleet [--json] restore <backup-path> [--target-db PATH] [--force]
@@ -35,7 +36,7 @@ from agent_fleet.adapters.registry import agent_ids
 from agent_fleet.db import create_all, init_engine, session_scope
 from agent_fleet.herdr_models import HerdrObservation
 from agent_fleet.paseo_models import PaseoObservation
-from agent_fleet.services import diff, magpie_quota, persist, quota_store, task_service, usage_service
+from agent_fleet.services import delivery_service, diff, magpie_quota, persist, quota_store, task_service, usage_service
 from agent_fleet.services.backup_service import create_backup
 from agent_fleet.services.inventory_sync import add_local_runtime, sync_inventory
 from agent_fleet.services.restore_service import (
@@ -99,6 +100,7 @@ def _emit_error(
     command: str | None = None,
     hint: str | None = None,
     usage: str | None = None,
+    details: dict[str, object] | None = None,
 ) -> NoReturn:
     safe_message = sanitize.sanitize_text(message) or "command failed"
     if json_mode:
@@ -113,6 +115,8 @@ def _emit_error(
             err["hint"] = hint
         if usage:
             err["usage"] = usage.strip()
+        if details:
+            err["details"] = details
         print(
             json.dumps({"ok": False, "error": err}, indent=2, ensure_ascii=False),
             file=sys.stderr,
@@ -912,6 +916,7 @@ def cmd_tasks_list(settings, args):
                     "agent_id": latest.agent_id if latest else None,
                     "stage_count": len(t_stages),
                     "latest_stage_status": latest.status if latest else None,
+                    "delivery_evidence": t.delivery_evidence,
                     "created_at": models.iso_utc(t.created_at),
                     "updated_at": models.iso_utc(t.updated_at),
                 }
@@ -970,6 +975,46 @@ def cmd_tasks_create(settings, args):
             "updated_at": created["updated_at"],
         }
     )
+
+
+def cmd_tasks_deliver(settings, args):
+    payload = {
+        "mode": args.mode,
+        "expected_sha": args.expected_sha,
+        "expected_base_sha": args.expected_base_sha,
+        "repo_path": args.repo,
+        "branch": args.branch,
+        "target_branch": args.target_branch,
+        "remote_host": args.remote_host,
+        "remote_repo": args.remote_repo,
+        "pr_number": args.pr,
+        "github_repo": args.github_repo,
+        "delete_branch": bool(args.delete_branch),
+        "dry_run": bool(args.dry_run),
+        "task_id": args.task_id,
+        "timeout_seconds": args.timeout,
+    }
+    try:
+        result = delivery_service.deliver(payload)
+    except delivery_service.DeliveryError as exc:
+        exit_code = EXIT_USAGE if exc.code in ("invalid_arguments", "not_found") else EXIT_ERROR
+        hint = None
+        if exc.failure_kind == "merge_protection":
+            hint = "Required checks or branch protection blocked the merge; retry once checks/approvals pass."
+        elif exc.failure_kind == "branch_delete_failed":
+            hint = "PR is already merged; re-run with the same arguments to retry remote branch cleanup."
+        details = dict(exc.details)
+        details.setdefault("failure_kind", exc.failure_kind)
+        _emit_error(
+            exc.message,
+            code=exc.code,
+            exit_code=exit_code,
+            json_mode=args.json,
+            command="tasks deliver",
+            hint=hint,
+            details=details,
+        )
+    _print_json(result)
 
 
 def cmd_daemons(settings, args):
@@ -1289,11 +1334,12 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
 
     tk = sub.add_parser(
         "tasks",
-        help="Inspect and create task board items",
+        help="Inspect, create, and deliver task board items",
         epilog=(
             "Examples:\n"
             "  agent-fleet tasks list --status todo --json\n"
-            '  agent-fleet tasks create --title "Fix lock" --target-host linux-srv-01 --json'
+            '  agent-fleet tasks create --title "Fix lock" --target-host linux-srv-01 --json\n'
+            "  agent-fleet tasks deliver --repo /path/to/repo --branch feat/fix --expected-sha <40-hex> --mode local-ff --dry-run --json"
         ),
     )
     _add_json_flag(tk)
@@ -1328,6 +1374,76 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
     )
     _add_json_flag(tk_create)
     tk_create.set_defaults(fn=cmd_tasks_create)
+
+    tk_deliver = tk_sub.add_parser(
+        "deliver",
+        help="Run SHA-locked local fast-forward or GitHub PR delivery gate",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet tasks deliver --repo /path/to/repo --branch feat/x --expected-sha <40-hex> --mode local-ff --dry-run --json\n"
+            "  agent-fleet tasks deliver --task-id <id> --remote-host corp172-dev --remote-repo /workspace/repo --branch feat/x --expected-sha <40-hex> --mode local-ff --json\n"
+            "  agent-fleet tasks deliver --task-id <id> --repo /path/to/repo --pr 42 --expected-sha <40-hex> --mode pr-squash --delete-branch --json"
+        ),
+    )
+    tk_deliver.add_argument("--task-id", default=None, help="Optional FleetTask id to attach delivery evidence to")
+    tk_deliver.add_argument("--repo", default=None, help="Local Git repository path (falls back to task project_path)")
+    tk_deliver.add_argument("--branch", default=None, help="Source branch name to fetch, verify, or delete")
+    tk_deliver.add_argument(
+        "--target-branch",
+        default=None,
+        help="Expected local checked-out branch (local-ff) or PR base branch (pr-*)",
+    )
+    tk_deliver.add_argument("--expected-sha", required=True, help="Full 40-char commit SHA to lock delivery against")
+    tk_deliver.add_argument(
+        "--expected-base-sha",
+        default=None,
+        help="Optional 40-char base commit SHA for local HEAD drift and ancestor verification",
+    )
+    tk_deliver.add_argument("--remote-host", default=None, help="Optional SSH host/alias to fetch branch from")
+    tk_deliver.add_argument(
+        "--remote-repo",
+        default=None,
+        help="Remote repository path on --remote-host (e.g. /workspace/my-repo)",
+    )
+    tk_deliver.add_argument(
+        "--mode",
+        choices=(
+            "local-ff",
+            "local_ff",
+            "pr-squash",
+            "pr_squash",
+            "pr-merge",
+            "pr_merge",
+            "pr-rebase",
+            "pr_rebase",
+        ),
+        default="local-ff",
+        help="Delivery mode (default: local-ff)",
+    )
+    tk_deliver.add_argument("--pr", type=int, default=None, help="GitHub Pull Request number (required for pr-* modes)")
+    tk_deliver.add_argument(
+        "--github-repo",
+        default=None,
+        help="GitHub owner/repo override (auto-detected from --repo origin remote if omitted)",
+    )
+    tk_deliver.add_argument(
+        "--delete-branch",
+        action="store_true",
+        help="Delete remote source branch after confirmed PR merge (idempotent if already deleted)",
+    )
+    tk_deliver.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Read-only preflight check (verifies SHA, clean tree, and PR state without mutating Git/GitHub/DB)",
+    )
+    tk_deliver.add_argument(
+        "--timeout",
+        type=int,
+        default=delivery_service.DEFAULT_COMMAND_TIMEOUT_S,
+        help=f"Hard timeout per git/gh/ssh command in seconds (default: {delivery_service.DEFAULT_COMMAND_TIMEOUT_S})",
+    )
+    _add_json_flag(tk_deliver)
+    tk_deliver.set_defaults(fn=cmd_tasks_deliver)
 
     dm = sub.add_parser(
         "daemons",

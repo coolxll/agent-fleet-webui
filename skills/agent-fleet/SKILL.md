@@ -108,9 +108,9 @@ agent-fleet daemons --json
 agent-fleet daemons --host linux-srv-01 --include-disabled --json
 ```
 
-### 7. Task Board (`tasks`)
+### 7. Task Board & Delivery Gate (`tasks`)
 
-List or create task board items (`tasks list` is read-only; `tasks create` persists to local SQLite):
+List, create, or run SHA-locked deliveries for task board items (`tasks list` is read-only; `tasks create` persists to local SQLite; `tasks deliver` enforces Mac SSOT SHA pinning before local fast-forward or GitHub PR merge):
 
 ```bash
 agent-fleet tasks list --json
@@ -123,9 +123,32 @@ agent-fleet tasks create \
   --project-path /workspace/my-repo \
   --status todo \
   --json
+
+# Read-only preflight before merging a remote feature branch into local Mac SSOT repo
+agent-fleet tasks deliver \
+  --task-id <task-id> \
+  --repo /path/to/local/repo \
+  --remote-host linux-srv-01 \
+  --remote-repo /workspace/my-repo \
+  --branch feat/auth-fix \
+  --expected-sha <40-char-sha> \
+  --mode local-ff \
+  --dry-run \
+  --json
+
+# SHA-locked GitHub PR squash merge with branch protection classification & idempotent branch cleanup
+agent-fleet tasks deliver \
+  --task-id <task-id> \
+  --repo /path/to/local/repo \
+  --pr 42 \
+  --expected-sha <40-char-sha> \
+  --mode pr-squash \
+  --delete-branch \
+  --json
 ```
 
 Valid statuses: `todo`, `in_progress`, `waiting`, `review`, `done`.
+Delivery modes: `local-ff` (`local_ff`), `pr-squash` (`pr_squash`), `pr-merge` (`pr_merge`), `pr-rebase` (`pr_rebase`). Pass `--dry-run` for a strictly read-only preflight check.
 
 ## Recommended Dispatch Workflow
 

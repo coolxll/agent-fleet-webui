@@ -416,7 +416,7 @@ def get_task_recovery_info(task_id: str, db=None) -> dict:
 
 def task_dict(db, task):
     stages = _stages(db, task.id)
-    return {key: getattr(task, key) for key in ('id', 'title', 'goal', 'status', 'project_path')} | {
+    return {key: getattr(task, key) for key in ('id', 'title', 'goal', 'status', 'project_path', 'delivery_evidence')} | {
         'created_at': iso_utc(task.created_at), 'updated_at': iso_utc(task.updated_at),
         'stages': [stage_dict(stage) for stage in stages],
         'recovery_info': _compute_task_recovery_info(db, task.id, task=task, stages=stages),

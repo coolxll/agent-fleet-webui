@@ -1,7 +1,7 @@
 """Persistent user work, separate from administrative upgrade jobs."""
 from __future__ import annotations
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from agent_fleet.db import Base
@@ -16,6 +16,7 @@ class FleetTask(Base):
     goal: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String, default="todo", index=True)
     project_path: Mapped[str] = mapped_column(Text, default="")
+    delivery_evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
