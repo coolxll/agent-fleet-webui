@@ -18,6 +18,147 @@ EXIT_ERROR = 1
 EXIT_USAGE = 2
 EXIT_INTERRUPTED = 130
 
+_SAFE_VALUE_KEYS = frozenset(
+    {
+        "id",
+        "task_id",
+        "stage_id",
+        "runtime_id",
+        "host_id",
+        "session_id",
+        "source_session_id",
+        "resume_session_id",
+        "native_session_id",
+        "active_task_id",
+        "active_stage_id",
+        "session_key",
+        "runtime_key",
+        "key",
+        "preview_hash",
+        "commit",
+        "expected_sha",
+        "expected_base_sha",
+        "created_at",
+        "updated_at",
+        "cached_at",
+        "started_at",
+        "collected_at",
+        "observed_at",
+        "first_detected_at",
+        "last_updated_at",
+        "last_scan_at",
+        "last_success_at",
+        "timestamp",
+        "project_path",
+        "working_directory",
+        "file_path",
+        "exec_path",
+        "config_dir",
+        "release_url",
+    }
+)
+
+
+def _redact_cli_text(value: str, *, truncate: bool = True) -> str:
+    """Redact inline secrets (tokens, Bearer, URL creds, KV secrets) in free-form text."""
+    if not isinstance(value, str) or not value:
+        return value
+    if truncate or len(value) <= sanitize.MAX_STRING_LEN:
+        res = sanitize.sanitize_text(value)
+        return res if isinstance(res, str) else value
+    # Preserve full length for long texts (transcripts, prompts, goals) while redacting each line.
+    lines = value.splitlines(keepends=True)
+    cleaned_lines: list[str] = []
+    for line in lines:
+        nl = ""
+        if line.endswith("\r\n"):
+            body, nl = line[:-2], "\r\n"
+        elif line.endswith("\n"):
+            body, nl = line[:-1], "\n"
+        else:
+            body = line
+        if len(body) <= sanitize.MAX_STRING_LEN:
+            red = sanitize.sanitize_text(body)
+            cleaned_lines.append((red if isinstance(red, str) else body) + nl)
+        else:
+            # Redact inline URLs, Bearer tokens, secret KV pairs, and secret-looking tokens without truncation.
+            text = body
+            if "://" in text:
+                text = sanitize._mask_urls_in_string(text, pattern=sanitize._INLINE_URL_RE)
+            text = sanitize._BEARER_INLINE_RE.sub(rf"\1{sanitize.REDACTED}", text)
+            text = sanitize._JSON_SECRET_KV_RE.sub(
+                lambda m: (
+                    m.group(0)
+                    if (not m.group(2) or m.group(2) in (sanitize.REDACTED, sanitize.MASKED))
+                    else f"{m.group(1)}{sanitize.REDACTED}{m.group(3)}"
+                ),
+                text,
+            )
+            text = sanitize._INLINE_SECRET_KV_RE.sub(
+                lambda m: (
+                    m.group(0)
+                    if (
+                        not m.group(3)
+                        or m.group(3) in (sanitize.REDACTED, sanitize.MASKED)
+                        or m.group(3).lower() == "bearer"
+                    )
+                    else f"{m.group(1)}{m.group(2)}{sanitize.REDACTED}{m.group(2)}"
+                ),
+                text,
+            )
+            text = sanitize._TOKEN_RE.sub(
+                lambda m: sanitize.REDACTED if sanitize.looks_like_secret(m.group(0)) else m.group(0),
+                text,
+            )
+            cleaned_lines.append(text + nl)
+    return "".join(cleaned_lines)
+
+
+def _sanitize_cli_struct(
+    obj: Any,
+    *,
+    drop_secret_keys: bool = False,
+    truncate: bool = False,
+    depth: int = 0,
+) -> Any:
+    """Recursively sanitize free-form strings inside structured CLI payloads.
+
+    Unlike ``sanitize.sanitize_object``, preserves domain structural keys
+    (e.g. ``session_id``, ``total_sessions``, ``preview_hash``) when
+    ``drop_secret_keys=False``, and scrubs inline secret tokens inside strings.
+    """
+    if depth > 8:
+        return sanitize.MASKED
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            key_str = str(k)
+            if drop_secret_keys and key_str not in _SAFE_VALUE_KEYS and sanitize.is_secret_key(key_str):
+                continue
+            if key_str in _SAFE_VALUE_KEYS and isinstance(v, str):
+                out[key_str] = v
+            else:
+                out[key_str] = _sanitize_cli_struct(
+                    v,
+                    drop_secret_keys=drop_secret_keys,
+                    truncate=truncate,
+                    depth=depth + 1,
+                )
+        return out
+    if isinstance(obj, list):
+        return [
+            _sanitize_cli_struct(
+                item,
+                drop_secret_keys=drop_secret_keys,
+                truncate=truncate,
+                depth=depth + 1,
+            )
+            for item in obj
+        ]
+    if isinstance(obj, str):
+        return _redact_cli_text(obj, truncate=truncate)
+    return obj
+
 
 def resolve_cli_attr(name: str, default: Any) -> Any:
     """Resolve an attribute via the ``agent_fleet.cli`` facade when loaded.
@@ -62,6 +203,8 @@ def _suppress_stderr_logging(enabled: bool):
 def _format_command_name(args) -> str:
     if args.cmd == "tasks" and getattr(args, "tasks_cmd", None):
         return f"tasks {args.tasks_cmd}"
+    if args.cmd == "sessions" and getattr(args, "sessions_cmd", None):
+        return f"sessions {args.sessions_cmd}"
     return args.cmd
 
 
