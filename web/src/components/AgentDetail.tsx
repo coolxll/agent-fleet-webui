@@ -1,5 +1,5 @@
 import AgentIcon, { agentLabel } from './AgentIcon'
-import type { InstallationDetail } from '../api'
+import type { ConfigScope, InstallationDetail } from '../api'
 import { useI18n, type TranslationKey } from '../i18n'
 
 export const STATUS_TAG: Record<string, string> = {
@@ -22,7 +22,8 @@ export default function AgentDetail({
 }) {
   const { t } = useI18n()
   const c = detail.config
-  const scopes = (c?.sanitized as any)?.scopes || (c?.settings as any)?.scopes || []
+  const rawScopes = c?.sanitized?.scopes ?? c?.settings?.scopes
+  const scopes: ConfigScope[] = Array.isArray(rawScopes) ? (rawScopes as ConfigScope[]) : []
 
   const getStatusLabel = (status: string) => {
     const key = `matrix.state.${status}` as TranslationKey
@@ -125,7 +126,7 @@ export default function AgentDetail({
                         </tr>
                       </thead>
                       <tbody>
-                        {c.mcp_servers.map((m: any) => (
+                        {c.mcp_servers.map((m) => (
                           <tr key={m.name}>
                             <td className="mono">{m.name}</td>
                             <td className="small">{m.transport}</td>
@@ -148,7 +149,7 @@ export default function AgentDetail({
                       {t('agentDetail.skillsCount', { count: c.skills.length })}{' '}
                       {c.skills
                         .slice(0, 25)
-                        .map((s: any) => s.name)
+                        .map((s) => s.name)
                         .join(', ')}
                       {c.skills.length > 25 ? ', ...' : ''}
                     </div>
@@ -170,7 +171,7 @@ export default function AgentDetail({
                         </tr>
                       </thead>
                       <tbody>
-                        {scopes.map((s: any) => (
+                        {scopes.map((s) => (
                           <tr key={s.path}>
                             <td>
                               <span className="tag">{s.scope}</span>

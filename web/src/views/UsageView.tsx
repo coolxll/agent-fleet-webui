@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, type UsageDailyPoint, type UsageSummary } from '../api'
+import { api, getErrorMessage, type UsageDailyPoint, type UsageSummary } from '../api'
 import { useI18n } from '../i18n'
 
 type WindowOption = { days: number; labelZh: string; labelEn: string }
@@ -331,8 +331,8 @@ export default function UsageView({
       })
       setData(res)
       setError(null)
-    } catch (e: any) {
-      setError(String(e?.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -356,8 +356,8 @@ export default function UsageView({
             : `Usage synced: ${res.synced} ok, ${res.missing} missing Magpie, ${res.errors} errors`
         )
       }
-    } catch (e: any) {
-      setError(String(e?.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     } finally {
       setSyncing(false)
     }

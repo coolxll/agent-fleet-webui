@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import AgentIcon from './AgentIcon'
 import { useI18n } from '../i18n'
+import type { ConversationTurn } from '../api'
 import ToolCallView, {
   ToolCallItemView,
   ToolResultView,
@@ -169,9 +170,9 @@ export function TranscriptTurnRow({
   formatTime,
   pairedOutput
 }: {
-  turn: any
+  turn: ConversationTurn
   agentId: string
-  formatTime: (ts: any) => string
+  formatTime: (ts: string | null) => string
   pairedOutput?: string
 }) {
   const { t } = useI18n()
@@ -203,11 +204,11 @@ export function TranscriptTurnRow({
           </div>
 
           {/* Render Tool Calls paired with execution output */}
-          {hasCalls ? (
-            turn.tool_calls.map((call: any, cIdx: number) => {
+          {hasCalls && turn.tool_calls ? (
+            turn.tool_calls.map((call, cIdx: number) => {
               // Pair output with the last tool call in this turn
               const callOutput =
-                cIdx === turn.tool_calls.length - 1 ? (turn.content || pairedOutput) : null
+                cIdx === (turn.tool_calls?.length ?? 0) - 1 ? (turn.content || pairedOutput) : null
               return <ToolCallView key={cIdx} call={call} output={callOutput} />
             })
           ) : hasContent ? (
@@ -250,11 +251,11 @@ export function TranscriptTurnRow({
             <div className="transcript-tools-section-title">
               🛠️ {t('sessions.toolCall')} ({turn.tool_calls.length})
             </div>
-            {turn.tool_calls.map((call: any, cIdx: number) => (
+            {turn.tool_calls.map((call, cIdx: number) => (
               <ToolCallView
                 key={cIdx}
                 call={call}
-                output={cIdx === turn.tool_calls.length - 1 ? pairedOutput : null}
+                output={cIdx === (turn.tool_calls?.length ?? 0) - 1 ? pairedOutput : null}
               />
             ))}
           </div>
@@ -273,13 +274,13 @@ export function TranscriptTurnList({
   agentId,
   formatTime
 }: {
-  turns: any[]
+  turns: ConversationTurn[]
   agentId: string
-  formatTime: (ts: any) => string
+  formatTime: (ts: string | null) => string
 }) {
   const processed = useMemo(() => {
     if (!turns || turns.length === 0) return []
-    const result: { turn: any; pairedOutput?: string }[] = []
+    const result: { turn: ConversationTurn; pairedOutput?: string }[] = []
     const skipIndices = new Set<number>()
 
     for (let i = 0; i < turns.length; i++) {

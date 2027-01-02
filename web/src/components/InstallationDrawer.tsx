@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type InstallationDetail } from '../api'
+import { api, getErrorMessage, type InstallationDetail } from '../api'
 import AgentDetail from './AgentDetail'
 import AgentIcon, { agentLabel } from './AgentIcon'
 import { useI18n } from '../i18n'
@@ -30,9 +30,9 @@ export default function InstallationDrawer({ installationId, onClose }: Props) {
         setDetail(d)
         setLoading(false)
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
         if (!alive) return
-        setError(String(e.message || e))
+        setError(getErrorMessage(e))
         setLoading(false)
       })
     return () => {

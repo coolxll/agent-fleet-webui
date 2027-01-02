@@ -1,14 +1,24 @@
 import { useEffect, useState } from 'react'
-import { api, type CompareCandidate, type DiffChange } from '../api'
+import {
+  api,
+  getErrorMessage,
+  type CompareCandidate,
+  type DiffChange,
+  type InstallationDiff,
+  type InstallationDiffSide,
+  type Runtime,
+  type SnapshotDiff,
+  type SnapshotSummary,
+} from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
-import { useI18n } from '../i18n'
+import { useI18n, type TranslationFn } from '../i18n'
 
 type Mode = 'machines' | 'snapshots'
 
 export default function Diff() {
   const { t } = useI18n()
   const [agents, setAgents] = useState<{ id: string; name: string }[]>([])
-  const [runtimes, setRuntimes] = useState<any[]>([])
+  const [runtimes, setRuntimes] = useState<Runtime[]>([])
   const [mode, setMode] = useState<Mode>('machines')
 
   // machine mode state
@@ -16,14 +26,14 @@ export default function Diff() {
   const [candidates, setCandidates] = useState<CompareCandidate[]>([])
   const [left, setLeft] = useState('')
   const [right, setRight] = useState('')
-  const [instDiff, setInstDiff] = useState<any>(null)
+  const [instDiff, setInstDiff] = useState<InstallationDiff | null>(null)
 
   // snapshot mode state
   const [runtimeId, setRuntimeId] = useState('')
-  const [snapshots, setSnapshots] = useState<any[]>([])
+  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([])
   const [snapA, setSnapA] = useState('')
   const [snapB, setSnapB] = useState('')
-  const [snapDiff, setSnapDiff] = useState<any>(null)
+  const [snapDiff, setSnapDiff] = useState<SnapshotDiff | null>(null)
 
   const [error, setError] = useState<string | null>(null)
 
@@ -46,7 +56,7 @@ export default function Diff() {
         setRight('')
         setInstDiff(null)
       })
-      .catch((e: any) => setError(String(e.message || e)))
+      .catch((e: unknown) => setError(getErrorMessage(e)))
   }, [agentId])
 
   useEffect(() => {
@@ -59,7 +69,7 @@ export default function Diff() {
         setSnapB('')
         setSnapDiff(null)
       })
-      .catch((e: any) => setError(String(e.message || e)))
+      .catch((e: unknown) => setError(getErrorMessage(e)))
   }, [runtimeId])
 
   const compareMachines = async () => {
@@ -67,8 +77,8 @@ export default function Diff() {
     setError(null)
     try {
       setInstDiff(await api.diffInstallations(left, right))
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
@@ -77,8 +87,8 @@ export default function Diff() {
     setError(null)
     try {
       setSnapDiff(await api.diffSnapshots(snapA, snapB))
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
@@ -226,7 +236,7 @@ export default function Diff() {
   )
 }
 
-function ChangesTable({ diff }: { diff: any }) {
+function ChangesTable({ diff }: { diff: InstallationDiff }) {
   const { t } = useI18n()
   if (diff.identical) {
     return (
@@ -240,7 +250,7 @@ function ChangesTable({ diff }: { diff: any }) {
       </div>
     )
   }
-  const label = (side: any) =>
+  const label = (side: InstallationDiffSide) =>
     side.runtime
       ? side.runtime.host +
         (side.runtime.key && side.runtime.key !== 'native' ? ` [${side.runtime.key}]` : '') +
@@ -301,7 +311,7 @@ function Changes({ changes }: { changes: DiffChange[] }) {
   )
 }
 
-function fmt(value: any, absent: boolean, t: (key: any) => string) {
+function fmt(value: unknown, absent: boolean, t: TranslationFn) {
   if (absent) return <span className="muted">{t('diff.notPresent')}</span>
   if (value === null || value === undefined) return <span className="muted">null</span>
   return String(value)

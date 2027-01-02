@@ -3,6 +3,7 @@ import {
   type InventoryHost,
   type InventoryHostPayload,
   createInventoryHost,
+  getErrorMessage,
   updateInventoryHost,
   testHostSSH,
   authFetch,
@@ -132,8 +133,8 @@ export default function HostConfigModal({
       }
       onSaved(saved)
       onClose()
-    } catch (err: any) {
-      setErrorMsg(String(err.message || err))
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err))
     } finally {
       setSaving(false)
     }
@@ -191,10 +192,10 @@ export default function HostConfigModal({
               : 'No Controller public key found. Run ssh-keygen -t ed25519 on the Controller machine.'),
         })
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setKeyHint({
         type: 'err',
-        text: (zh ? '获取 Controller 公钥失败: ' : 'Failed to fetch Controller public key: ') + String(err.message || err),
+        text: (zh ? '获取 Controller 公钥失败: ' : 'Failed to fetch Controller public key: ') + getErrorMessage(err),
       })
     } finally {
       setCopyingKey(false)
@@ -206,7 +207,7 @@ export default function HostConfigModal({
     setTestingSSH(true)
     setSshTestResult(null)
     try {
-      const res: any = await testHostSSH(initialHost.id || initialHost.name)
+      const res = await testHostSSH(initialHost.id || initialHost.name)
       setSshTestResult({
         ok: Boolean(res.ok),
         latency_ms: res.latency_ms,
@@ -214,10 +215,10 @@ export default function HostConfigModal({
         suggestion: res.suggestion,
         uname: res.uname,
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       setSshTestResult({
         ok: false,
-        error: String(err.message || err),
+        error: getErrorMessage(err),
         suggestion: zh
           ? '无法连接到后端测试接口，请检查服务状态。'
           : 'Failed to reach backend test endpoint. Check server status.',

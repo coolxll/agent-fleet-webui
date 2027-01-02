@@ -40,6 +40,10 @@ jobs:
         run: |
           uv pip install -r backend/requirements.txt
 
+      - name: Run Ruff Lint Check
+        run: |
+          uv run ruff check backend tests scripts
+
       - name: Run Backend Tests (Parallel via pytest-xdist)
         run: |
           export PYTHONPATH=backend
@@ -51,7 +55,7 @@ jobs:
           uv run pytest tests/test_onboarding_e2e.py -v
 
   frontend:
-    name: Frontend Typecheck & Build
+    name: Frontend Typecheck, Tests & Build
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -75,6 +79,11 @@ jobs:
         run: |
           cd web
           npm run typecheck
+
+      - name: Run Frontend Unit Tests
+        run: |
+          cd web
+          npm run test
 
       - name: Build Frontend Assets
         run: |

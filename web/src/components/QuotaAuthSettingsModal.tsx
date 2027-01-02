@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   getAntigravityQuotaSettings,
+  getErrorMessage,
   updateAntigravityQuotaSettings,
   type AntigravityClientStatus
 } from '../api'
@@ -76,8 +77,8 @@ export default function QuotaAuthSettingsModal({ isOpen, onClose, onSaved }: Pro
       setSuccessMsg(zh ? 'Antigravity 客户端密钥已保存成功！' : 'Client secrets saved successfully!')
       if (onSaved) onSaved()
       setTimeout(() => setSuccessMsg(null), 3000)
-    } catch (err: any) {
-      setErrorMsg(String(err.message || err))
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err))
     } finally {
       setSaving(false)
     }

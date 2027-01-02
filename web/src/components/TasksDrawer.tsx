@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, type UpgradeTask } from '../api'
+import { api, type ScanRunSummary, type UpgradeTask } from '../api'
 import AgentIcon, { agentLabel } from './AgentIcon'
-import { useI18n } from '../i18n'
+import { useI18n, type TranslationFn } from '../i18n'
 
 type Props = {
   isOpen: boolean
@@ -9,7 +9,7 @@ type Props = {
   onDataChanged?: () => void
 }
 
-function formatAgo(timestampSec: number, t: any): string {
+function formatAgo(timestampSec: number, t: TranslationFn): string {
   if (!timestampSec) return ''
   const secs = Math.max(0, Math.floor(Date.now() / 1000 - timestampSec))
   if (secs < 60) return t('time.ago.s', { n: secs })
@@ -22,7 +22,7 @@ export default function TasksDrawer({ isOpen, onClose, onDataChanged }: Props) {
   const { t, language } = useI18n()
   const [tab, setTab] = useState<'all' | 'upgrades' | 'scans'>('all')
   const [upgrades, setUpgrades] = useState<UpgradeTask[]>([])
-  const [scans, setScans] = useState<any[]>([])
+  const [scans, setScans] = useState<ScanRunSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [expandedLogs, setExpandedLogs] = useState<Record<string, boolean>>({})
 
@@ -271,7 +271,7 @@ export default function TasksDrawer({ isOpen, onClose, onDataChanged }: Props) {
                             🔄 {language === 'zh' ? '集群扫描' : 'Fleet Scan'} ({s.triggered_by || 'manual'})
                           </div>
                           <div className="muted small">
-                            {formatAgo(new Date(s.started_at).getTime() / 1000, t)} · 目标: {total} 台
+                            {s.started_at ? formatAgo(new Date(s.started_at).getTime() / 1000, t) : ''} · 目标: {total} 台
                           </div>
                         </div>
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type MatrixColumn, type MatrixCell, type AgentMeta } from '../api'
+import { api, getErrorMessage, type MatrixColumn, type MatrixCell, type AgentMeta } from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
 import InstallationDrawer from '../components/InstallationDrawer'
 import { useI18n, type TranslationKey } from '../i18n'
@@ -47,8 +47,8 @@ export default function Matrix({
         setColumns(m.columns)
         setAgents(m.agents)
         setError(null)
-      } catch (e: any) {
-        if (alive) setError(String(e.message || e))
+      } catch (e: unknown) {
+        if (alive) setError(getErrorMessage(e))
       }
     }
     load()

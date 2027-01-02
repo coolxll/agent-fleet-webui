@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type Installation, type InstallationDetail, type Runtime } from '../api'
+import { api, getErrorMessage, type ConfigScope, type Installation, type InstallationDetail, type Runtime } from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
 
 const STATUS_TAG: Record<string, string> = {
@@ -68,7 +68,7 @@ export default function Inspector({
         setItems(res.installations)
         setError(null)
       })
-      .catch((e: any) => alive && setError(String(e.message || e)))
+      .catch((e: unknown) => alive && setError(getErrorMessage(e)))
     return () => {
       alive = false
     }
@@ -157,7 +157,8 @@ export default function Inspector({
 
 function Detail({ detail, runtimeName }: { detail: InstallationDetail; runtimeName: string }) {
   const c = detail.config
-  const scopes = (c?.sanitized as any)?.scopes || (c?.settings as any)?.scopes || []
+  const rawScopes = c?.sanitized?.scopes ?? c?.settings?.scopes
+  const scopes: ConfigScope[] = Array.isArray(rawScopes) ? (rawScopes as ConfigScope[]) : []
   return (
     <div>
       <div className="panel">
@@ -249,7 +250,7 @@ function Detail({ detail, runtimeName }: { detail: InstallationDetail; runtimeNa
                         </tr>
                       </thead>
                       <tbody>
-                        {c.mcp_servers.map((m: any) => (
+                        {c.mcp_servers.map((m) => (
                           <tr key={m.name}>
                             <td className="mono">{m.name}</td>
                             <td className="small">{m.transport}</td>
@@ -272,7 +273,7 @@ function Detail({ detail, runtimeName }: { detail: InstallationDetail; runtimeNa
                       {c.skills.length} skill(s):{' '}
                       {c.skills
                         .slice(0, 25)
-                        .map((s: any) => s.name)
+                        .map((s) => s.name)
                         .join(', ')}
                       {c.skills.length > 25 ? ', ...' : ''}
                     </div>
@@ -294,7 +295,7 @@ function Detail({ detail, runtimeName }: { detail: InstallationDetail; runtimeNa
                         </tr>
                       </thead>
                       <tbody>
-                        {scopes.map((s: any) => (
+                        {scopes.map((s) => (
                           <tr key={s.path}>
                             <td>
                               <span className="tag">{s.scope}</span>
