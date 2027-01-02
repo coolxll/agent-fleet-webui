@@ -10,13 +10,34 @@ from agent_fleet.cli_commands.common import (
     _add_json_flag,
     resolve_cli_attr,
 )
-from agent_fleet.cli_commands.fleet_cmds import cmd_compare, cmd_matrix, cmd_quotas
-from agent_fleet.cli_commands.ops_cmds import cmd_daemons, cmd_usage
+from agent_fleet.cli_commands.fleet_cmds import (
+    cmd_compare,
+    cmd_export,
+    cmd_matrix,
+    cmd_quotas,
+)
+from agent_fleet.cli_commands.ops_cmds import (
+    cmd_attention,
+    cmd_daemons,
+    cmd_updates,
+    cmd_usage,
+)
 from agent_fleet.cli_commands.runtime_cmds import cmd_probe, cmd_runtimes, cmd_scan, cmd_sync
+from agent_fleet.cli_commands.session_cmds import (
+    cmd_sessions_list,
+    cmd_sessions_pin,
+    cmd_sessions_resume,
+    cmd_sessions_transcript,
+)
 from agent_fleet.cli_commands.task_cmds import (
+    cmd_tasks_cancel,
     cmd_tasks_create,
     cmd_tasks_deliver,
+    cmd_tasks_handoff_preview,
     cmd_tasks_list,
+    cmd_tasks_recover,
+    cmd_tasks_show,
+    cmd_tasks_update,
 )
 from agent_fleet.services import delivery_service, task_service, usage_service
 
@@ -26,11 +47,25 @@ Examples:
   agent-fleet matrix --agent codex --json
   agent-fleet compare local-controller linux-srv-01 --agent claude --json
   agent-fleet quotas --agent codex --json
+  agent-fleet quotas --refresh --json
   agent-fleet usage --days 7 --json
-  agent-fleet usage --sync --days 7 --json
   agent-fleet daemons --host linux-srv-01 --json
+  agent-fleet daemons --refresh --json
+  agent-fleet sessions list --host linux-srv-01 --limit 20 --json
+  agent-fleet sessions transcript <session-id> --limit 10 --json
+  agent-fleet sessions resume <session-id> --json
+  agent-fleet sessions pin <session-id> --json
+  agent-fleet attention --json
+  agent-fleet updates --json
+  agent-fleet updates --refresh --json
+  agent-fleet export --detected-only --json
   agent-fleet tasks list --status todo --json
+  agent-fleet tasks show <task-id> --json
   agent-fleet tasks create --title "Audit drift" --target-host linux-srv-01 --agent codex --json
+  agent-fleet tasks update <task-id> --status in_progress --json
+  agent-fleet tasks handoff-preview <task-id> --json
+  agent-fleet tasks cancel <task-id> --json
+  agent-fleet tasks recover --json
   agent-fleet scan --host linux-srv-01 --json
   agent-fleet backup --output-dir ./backups --json
   agent-fleet restore ./backups/fleet_backup.db --force --json
@@ -139,11 +174,17 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
         epilog=(
             "Examples:\n"
             "  agent-fleet quotas --json\n"
-            "  agent-fleet quotas --agent codex --json"
+            "  agent-fleet quotas --agent codex --json\n"
+            "  agent-fleet quotas --refresh --json"
         ),
     )
     qt.add_argument("--agent", default=None, help="Filter to a single agent/provider id")
     qt.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    qt.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Refresh imported quota accounts online before returning",
+    )
     _add_json_flag(qt)
     qt.set_defaults(fn=resolve_cli_attr("cmd_quotas", cmd_quotas))
 
@@ -187,11 +228,16 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
 
     tk = sub.add_parser(
         "tasks",
-        help="Inspect, create, and deliver task board items",
+        help="Inspect, create, update, recover, and deliver task board items",
         epilog=(
             "Examples:\n"
             "  agent-fleet tasks list --status todo --json\n"
+            "  agent-fleet tasks show <task-id> --json\n"
             '  agent-fleet tasks create --title "Fix lock" --target-host linux-srv-01 --json\n'
+            "  agent-fleet tasks update <task-id> --status in_progress --json\n"
+            "  agent-fleet tasks handoff-preview <task-id> --json\n"
+            "  agent-fleet tasks cancel <task-id> --json\n"
+            "  agent-fleet tasks recover --json\n"
             "  agent-fleet tasks deliver --repo /path/to/repo --branch feat/fix --expected-sha <40-hex> --mode local-ff --dry-run --json"
         ),
     )
@@ -208,6 +254,15 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
     )
     _add_json_flag(tk_list)
     tk_list.set_defaults(fn=resolve_cli_attr("cmd_tasks_list", cmd_tasks_list))
+
+    tk_show = tk_sub.add_parser(
+        "show",
+        help="Show details, stages, and recovery info for a single task",
+        epilog="Examples:\n  agent-fleet tasks show <task-id>\n  agent-fleet tasks show <task-id> --json",
+    )
+    tk_show.add_argument("task_id", help="Task id")
+    _add_json_flag(tk_show)
+    tk_show.set_defaults(fn=resolve_cli_attr("cmd_tasks_show", cmd_tasks_show))
 
     tk_create = tk_sub.add_parser(
         "create",
@@ -227,6 +282,76 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
     )
     _add_json_flag(tk_create)
     tk_create.set_defaults(fn=resolve_cli_attr("cmd_tasks_create", cmd_tasks_create))
+
+    tk_update = tk_sub.add_parser(
+        "update",
+        help="Update fields on an existing task board item",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet tasks update <task-id> --status in_progress --json\n"
+            '  agent-fleet tasks update <task-id> --title "New title" --target-host linux-srv-01 --json'
+        ),
+    )
+    tk_update.add_argument("task_id", help="Task id")
+    tk_update.add_argument("--title", default=None, help="Updated task title")
+    tk_update.add_argument("--description", default=None, help="Updated task description / goal")
+    tk_update.add_argument(
+        "--status", choices=task_svc.STATUSES, default=None, help="Updated task status"
+    )
+    tk_update.add_argument("--target-host", default=None, help="Updated target host metadata")
+    tk_update.add_argument("--agent", default=None, help="Updated agent metadata")
+    tk_update.add_argument("--project-path", default=None, help="Updated project working directory")
+    _add_json_flag(tk_update)
+    tk_update.set_defaults(fn=resolve_cli_attr("cmd_tasks_update", cmd_tasks_update))
+
+    tk_preview = tk_sub.add_parser(
+        "handoff-preview",
+        help="Preview handoff context, prompt, and target Git state for a task",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet tasks handoff-preview <task-id> --json\n"
+            "  agent-fleet tasks handoff-preview <task-id> --runtime linux-srv-01 --agent codex --project-path /workspace/repo --json"
+        ),
+    )
+    tk_preview.add_argument("task_id", help="Task id")
+    tk_preview.add_argument(
+        "--runtime", default=None, help="Target host name, host/key, or runtime id (inferred if omitted)"
+    )
+    tk_preview.add_argument(
+        "--agent", choices=("claude", "codex"), default=None, help="Target agent id (inferred if omitted)"
+    )
+    tk_preview.add_argument(
+        "--project-path", default=None, help="Target absolute POSIX project path (inferred if omitted)"
+    )
+    tk_preview.add_argument("--source-session", default=None, help="Optional linked source session id")
+    tk_preview.add_argument("--notes", default="", help="Optional handoff instructions")
+    tk_preview.add_argument(
+        "--session-mode",
+        choices=("auto", "new"),
+        default="auto",
+        help="Session reuse mode (default: auto)",
+    )
+    _add_json_flag(tk_preview)
+    tk_preview.set_defaults(
+        fn=resolve_cli_attr("cmd_tasks_handoff_preview", cmd_tasks_handoff_preview)
+    )
+
+    tk_cancel = tk_sub.add_parser(
+        "cancel",
+        help="Cancel an active managed execution for a task",
+        epilog="Examples:\n  agent-fleet tasks cancel <task-id> --json",
+    )
+    tk_cancel.add_argument("task_id", help="Task id")
+    _add_json_flag(tk_cancel)
+    tk_cancel.set_defaults(fn=resolve_cli_attr("cmd_tasks_cancel", cmd_tasks_cancel))
+
+    tk_recover = tk_sub.add_parser(
+        "recover",
+        help="Reconcile active/interrupted task stages after restart into unknown/interrupted state",
+        epilog="Examples:\n  agent-fleet tasks recover\n  agent-fleet tasks recover --json",
+    )
+    _add_json_flag(tk_recover)
+    tk_recover.set_defaults(fn=resolve_cli_attr("cmd_tasks_recover", cmd_tasks_recover))
 
     tk_deliver = tk_sub.add_parser(
         "deliver",
@@ -326,13 +451,153 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
         epilog=(
             "Examples:\n"
             "  agent-fleet daemons --json\n"
-            "  agent-fleet daemons --host linux-srv-01 --json"
+            "  agent-fleet daemons --host linux-srv-01 --json\n"
+            "  agent-fleet daemons --refresh --json"
         ),
     )
     dm.add_argument("--host", default=None, help="Filter to a host name, host/key, or runtime id")
     dm.add_argument("--include-disabled", action="store_true", help="Include disabled hosts")
+    dm.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Refresh Herdr and Paseo daemon observations before returning",
+    )
     _add_json_flag(dm)
     dm.set_defaults(fn=resolve_cli_attr("cmd_daemons", cmd_daemons))
+
+    ss = sub.add_parser(
+        "sessions",
+        help="Inspect, pin, resume, and read transcripts of multi-host coding sessions",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet sessions list --host linux-srv-01 --limit 20 --json\n"
+            "  agent-fleet sessions list --pinned --json\n"
+            "  agent-fleet sessions transcript <session-id> --limit 10 --json\n"
+            "  agent-fleet sessions resume <session-id> --json\n"
+            "  agent-fleet sessions pin <session-id> --json"
+        ),
+    )
+    _add_json_flag(ss)
+    ss_sub = ss.add_subparsers(dest="sessions_cmd", required=True, parser_class=subparser_cls)
+
+    ss_list = ss_sub.add_parser(
+        "list",
+        help="List discovered agent sessions (offline by default; pass --sync to refresh)",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet sessions list --json\n"
+            "  agent-fleet sessions list --host linux-srv-01 --agent codex --pinned --limit 20 --json\n"
+            "  agent-fleet sessions list --sync --json"
+        ),
+    )
+    ss_list.add_argument("--host", default=None, help="Filter by host name, host/key, or runtime id")
+    ss_list.add_argument("--agent", default=None, help="Filter by agent id")
+    ss_list.add_argument("--pinned", action="store_true", help="Only show pinned sessions")
+    ss_list.add_argument("--limit", type=int, default=50, help="Maximum sessions to return (default: 50)")
+    ss_list.add_argument(
+        "--sync",
+        action="store_true",
+        help="Synchronize sessions across enabled runtimes before listing",
+    )
+    _add_json_flag(ss_list)
+    ss_list.set_defaults(fn=resolve_cli_attr("cmd_sessions_list", cmd_sessions_list))
+
+    ss_tr = ss_sub.add_parser(
+        "transcript",
+        help="Fetch and display sanitized conversation turns for a session",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet sessions transcript <session-id> --json\n"
+            "  agent-fleet sessions transcript <session-id> --limit 10 --json"
+        ),
+    )
+    ss_tr.add_argument("session_id", help="Session id")
+    ss_tr.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of most recent turns to return",
+    )
+    _add_json_flag(ss_tr)
+    ss_tr.set_defaults(fn=resolve_cli_attr("cmd_sessions_transcript", cmd_sessions_transcript))
+
+    ss_res = ss_sub.add_parser(
+        "resume",
+        help="Generate the terminal command to resume a session",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet sessions resume <session-id>\n"
+            "  agent-fleet sessions resume <session-id> --json"
+        ),
+    )
+    ss_res.add_argument("session_id", help="Session id")
+    _add_json_flag(ss_res)
+    ss_res.set_defaults(fn=resolve_cli_attr("cmd_sessions_resume", cmd_sessions_resume))
+
+    ss_pin = ss_sub.add_parser(
+        "pin",
+        help="Pin or unpin a session",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet sessions pin <session-id> --json\n"
+            "  agent-fleet sessions pin <session-id> --unpin --json"
+        ),
+    )
+    ss_pin.add_argument("session_id", help="Session id")
+    ss_pin.add_argument("--unpin", action="store_true", help="Unpin the session instead of pinning")
+    _add_json_flag(ss_pin)
+    ss_pin.set_defaults(fn=resolve_cli_attr("cmd_sessions_pin", cmd_sessions_pin))
+
+    att = sub.add_parser(
+        "attention",
+        help="Aggregated sanitized fleet attention alerts (failed/stale scans, blocked tasks)",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet attention\n"
+            "  agent-fleet attention --json"
+        ),
+    )
+    att.add_argument("--limit", type=int, default=50, help="Maximum alerts to return (default: 50)")
+    _add_json_flag(att)
+    att.set_defaults(fn=resolve_cli_attr("cmd_attention", cmd_attention))
+
+    upd = sub.add_parser(
+        "updates",
+        help="Compare installed agent/daemon versions against cached or refreshed upstream releases",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet updates --json\n"
+            "  agent-fleet updates --refresh --json"
+        ),
+    )
+    upd.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Fetch fresh upstream versions from npm/GitHub before comparing",
+    )
+    _add_json_flag(upd)
+    upd.set_defaults(fn=resolve_cli_attr("cmd_updates", cmd_updates))
+
+    exp = sub.add_parser(
+        "export",
+        help="Export a sanitized fleet snapshot",
+        epilog=(
+            "Examples:\n"
+            "  agent-fleet export --json\n"
+            "  agent-fleet export --runtime linux-srv-01 --agent claude --detected-only --json"
+        ),
+    )
+    exp.add_argument(
+        "--runtime", default=None, help="Filter to a runtime id, host name, or host/key"
+    )
+    exp.add_argument("--agent", default=None, help="Filter to a single agent id")
+    exp.add_argument(
+        "--detected-only",
+        action="store_true",
+        help="Include only detected installations",
+    )
+    _add_json_flag(exp)
+    exp.set_defaults(fn=resolve_cli_attr("cmd_export", cmd_export))
 
     bk = sub.add_parser(
         "backup",

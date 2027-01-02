@@ -5,7 +5,7 @@ import { useI18n, type TranslationFn } from '../i18n'
 type Props = {
   isOpen: boolean
   onClose: () => void
-  onNavigate: (view: 'machines' | 'tasks', payload?: Record<string, unknown>) => void
+  onNavigate: (view: 'machines' | 'tasks', targetId?: string) => void
   summary: AttentionSummary | null
   loading: boolean
   onRefresh: () => void
@@ -47,7 +47,7 @@ export default function AttentionDrawer({
   const totalCount = summary?.total || 0
 
   const handleItemClick = (item: AttentionItem) => {
-    onNavigate(item.action_view, item.action_payload)
+    onNavigate(item.action_view, item.target_id)
     onClose()
   }
 
@@ -123,7 +123,7 @@ export default function AttentionDrawer({
             <button
               className="btn small"
               onClick={onClose}
-              title="Close"
+              title={t('common.close')}
               style={{ padding: '4px 8px' }}
             >
               ✕

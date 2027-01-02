@@ -26,10 +26,17 @@ from agent_fleet.cli_commands.fleet_cmds import (
     _resolve_runtime_target,
     _sanitize_change_value,
     cmd_compare,
+    cmd_export,
     cmd_matrix,
     cmd_quotas,
 )
-from agent_fleet.cli_commands.ops_cmds import _fmt_tokens, cmd_daemons, cmd_usage
+from agent_fleet.cli_commands.ops_cmds import (
+    _fmt_tokens,
+    cmd_attention,
+    cmd_daemons,
+    cmd_updates,
+    cmd_usage,
+)
 from agent_fleet.cli_commands.parser import _ROOT_EPILOG, _build_parser
 from agent_fleet.cli_commands.runtime_cmds import (
     _probe,
@@ -41,10 +48,21 @@ from agent_fleet.cli_commands.runtime_cmds import (
     cmd_scan,
     cmd_sync,
 )
+from agent_fleet.cli_commands.session_cmds import (
+    cmd_sessions_list,
+    cmd_sessions_pin,
+    cmd_sessions_resume,
+    cmd_sessions_transcript,
+)
 from agent_fleet.cli_commands.task_cmds import (
+    cmd_tasks_cancel,
     cmd_tasks_create,
     cmd_tasks_deliver,
+    cmd_tasks_handoff_preview,
     cmd_tasks_list,
+    cmd_tasks_recover,
+    cmd_tasks_show,
+    cmd_tasks_update,
 )
 
 __all__ = [
@@ -73,19 +91,31 @@ __all__ = [
     "_scan_all",
     "_setup",
     "_suppress_stderr_logging",
+    "cmd_attention",
     "cmd_backup",
     "cmd_compare",
     "cmd_daemons",
+    "cmd_export",
     "cmd_matrix",
     "cmd_probe",
     "cmd_quotas",
     "cmd_restore",
     "cmd_runtimes",
     "cmd_scan",
+    "cmd_sessions_list",
+    "cmd_sessions_pin",
+    "cmd_sessions_resume",
+    "cmd_sessions_transcript",
     "cmd_sync",
+    "cmd_tasks_cancel",
     "cmd_tasks_create",
     "cmd_tasks_deliver",
+    "cmd_tasks_handoff_preview",
     "cmd_tasks_list",
+    "cmd_tasks_recover",
+    "cmd_tasks_show",
+    "cmd_tasks_update",
+    "cmd_updates",
     "cmd_usage",
     "resolve_cli_attr",
 ]

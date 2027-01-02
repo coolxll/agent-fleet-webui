@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
   getErrorMessage,
@@ -26,9 +26,11 @@ import {
 
 export default function MachinesView({
   initialHostId,
+  focusHostId,
   refreshSignal,
 }: {
   initialHostId?: string
+  focusHostId?: string
   refreshSignal?: number
   onOpenMachine?: (id: string, name?: string) => void
 } = {}) {
@@ -43,8 +45,9 @@ export default function MachinesView({
 
   const [hosts, setHosts] = useState<HostSummary[]>([])
   const [selectedHostId, setSelectedHostId] = useState<string | null>(() => {
-    return initialHostId || localStorage.getItem('agent_fleet_selected_host') || null
+    return focusHostId || initialHostId || localStorage.getItem('agent_fleet_selected_host') || null
   })
+  const lastAppliedFocusHostRef = useRef<string | null>(null)
   const [hostDetail, setHostDetail] = useState<MachineDetail | null>(null)
   const [activeRuntimeKey, setActiveRuntimeKey] = useState<string>('all')
   const [activeInstId, setActiveInstId] = useState<string | null>(null)
@@ -101,6 +104,26 @@ export default function MachinesView({
   useEffect(() => {
     void loadHosts()
   }, [loadHosts])
+
+  // Apply deep-linked focusHostId once when hosts are available, without overriding later manual picks
+  useEffect(() => {
+    if (!focusHostId) {
+      lastAppliedFocusHostRef.current = null
+      return
+    }
+    if (lastAppliedFocusHostRef.current === focusHostId) return
+    if (hosts.length === 0) return
+
+    const matched = hosts.find((h) => h.id === focusHostId || h.name === focusHostId)
+    if (matched) {
+      lastAppliedFocusHostRef.current = focusHostId
+      setSelectedHostId(matched.id)
+      localStorage.setItem('agent_fleet_selected_host', matched.id)
+      setViewMode('workbench')
+      setSearch('')
+      setFilterMode('all')
+    }
+  }, [focusHostId, hosts])
 
   usePolling(loadHosts, 15000, { refreshOnVisible: true })
 

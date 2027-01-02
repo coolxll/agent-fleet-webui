@@ -20,6 +20,7 @@ from agent_fleet.services.usage.aggregate import (
     _clean_dim,
     _nonneg_int,
     _parse_iso_utc,
+    _parse_timestamp_utc,
 )
 from agent_fleet.settings import get_settings
 
@@ -46,11 +47,20 @@ def _query_sqlite_readonly(
     timeout: float = 5.0,
 ) -> list[tuple[Any, ...]]:
     """Run a read-only SQLite query against ``db_path`` and close immediately."""
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=timeout)
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    con = sqlite3.connect(uri, uri=True, timeout=timeout)
     try:
         return con.execute(sql, params).fetchall()
     finally:
         con.close()
+
+
+def _first_pos(*values: Any) -> int:
+    for val in values:
+        n = _nonneg_int(val)
+        if n > 0:
+            return n
+    return 0
 
 
 @dataclass
@@ -522,6 +532,412 @@ def _collect_opencode(ctx: _LocalCollectContext, home: pathlib.Path) -> None:
         logger.debug("Failed to read OpenCode SQLite (%s): %s", oc_db.name, exc)
 
 
+def _collect_hermes(ctx: _LocalCollectContext, home: pathlib.Path) -> None:
+    hermes_db = home / ".hermes" / "state.db"
+    if not hermes_db.is_file():
+        return
+    ctx.sources_found.append("hermes")
+    try:
+        tables = {
+            str(r[0])
+            for r in _query_sqlite_readonly(
+                hermes_db, "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+            if r and r[0]
+        }
+        seen_session_ids: set[str] = set()
+
+        def _record_hermes_row(
+            model_raw: Any,
+            provider_raw: Any,
+            api_calls_raw: Any,
+            inp_raw: Any,
+            out_raw: Any,
+            cr_raw: Any,
+            cw_raw: Any,
+            reas_raw: Any,
+            ts_raw: Any,
+        ) -> None:
+            inp = _nonneg_int(inp_raw)
+            out = _nonneg_int(out_raw)
+            cr = _nonneg_int(cr_raw)
+            cw = _nonneg_int(cw_raw)
+            reas = _nonneg_int(reas_raw)
+            if not (inp or out or cr or cw):
+                return
+            dt = _parse_timestamp_utc(ts_raw)
+            if dt is None:
+                return
+            day = (dt + ctx.tz_delta).strftime("%Y-%m-%d")
+            if day < ctx.cutoff_day:
+                return
+            if ctx.is_gw_dup(day, inp, out, cr):
+                return
+            ctx.touch(dt)
+            model_name = _clean_dim(model_raw, "unknown", 160)
+            prov = _clean_dim(provider_raw, "", 120)
+            if not prov:
+                prov = (
+                    model_name.split("/", 1)[0][:120] if "/" in model_name else ""
+                ) or "hermes-native"
+            req_cnt = _nonneg_int(api_calls_raw) or 1
+            _bucket_add(
+                ctx.buckets,
+                day=day,
+                provider=prov,
+                model=model_name,
+                agent="hermes",
+                ok=True,
+                inp=inp,
+                out=out,
+                cr=cr,
+                cw=cw,
+                reasoning=reas,
+                requests=req_cnt,
+            )
+
+        if "session_model_usage" in tables:
+            smu_cols = {
+                str(r[1])
+                for r in _query_sqlite_readonly(hermes_db, "PRAGMA table_info(session_model_usage)")
+                if len(r) > 1 and r[1]
+            }
+            if smu_cols & {
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+            }:
+                sel = ", ".join(
+                    c if c in smu_cols else "NULL"
+                    for c in (
+                        "session_id",
+                        "model",
+                        "billing_provider",
+                        "api_call_count",
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_read_tokens",
+                        "cache_write_tokens",
+                        "reasoning_tokens",
+                        "last_seen",
+                        "first_seen",
+                    )
+                )
+                for row in _query_sqlite_readonly(
+                    hermes_db, f"SELECT {sel} FROM session_model_usage"
+                ):
+                    sid = row[0]
+                    if isinstance(sid, str) and sid:
+                        seen_session_ids.add(sid)
+                    ts_val = row[9] if row[9] is not None else row[10]
+                    _record_hermes_row(
+                        row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], ts_val
+                    )
+
+        if "sessions" in tables:
+            sess_cols = {
+                str(r[1])
+                for r in _query_sqlite_readonly(hermes_db, "PRAGMA table_info(sessions)")
+                if len(r) > 1 and r[1]
+            }
+            if sess_cols & {
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+            }:
+                sel = ", ".join(
+                    c if c in sess_cols else "NULL"
+                    for c in (
+                        "id",
+                        "model",
+                        "billing_provider",
+                        "api_call_count",
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_read_tokens",
+                        "cache_write_tokens",
+                        "reasoning_tokens",
+                        "last_activity_at",
+                        "ended_at",
+                        "started_at",
+                    )
+                )
+                for row in _query_sqlite_readonly(hermes_db, f"SELECT {sel} FROM sessions"):
+                    sid = row[0]
+                    if isinstance(sid, str) and sid in seen_session_ids:
+                        continue
+                    ts_val = (
+                        row[9]
+                        if row[9] is not None
+                        else (row[10] if row[10] is not None else row[11])
+                    )
+                    _record_hermes_row(
+                        row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], ts_val
+                    )
+    except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+        logger.debug("Failed to read Hermes SQLite (%s): %s", hermes_db.name, exc)
+
+
+def _collect_codebuddy(ctx: _LocalCollectContext, home: pathlib.Path) -> None:
+    cb_root = home / ".codebuddy" / "projects"
+    if not cb_root.is_dir():
+        return
+    ctx.sources_found.append("codebuddy")
+    for p in cb_root.rglob("*.jsonl"):
+        try:
+            if p.stat().st_mtime < ctx.cutoff_mtime:
+                continue
+            seen_ids: dict[str, tuple[datetime, str, str, int, int, int, int, int]] = {}
+            with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                for idx_ln, ln in enumerate(fh):
+                    if '"usage"' not in ln and '"rawUsage"' not in ln:
+                        continue
+                    try:
+                        obj = json.loads(ln)
+                    except (json.JSONDecodeError, ValueError, TypeError):
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                    pd = (
+                        obj.get("providerData")
+                        if isinstance(obj.get("providerData"), dict)
+                        else {}
+                    )
+                    u_msg = msg.get("usage") if isinstance(msg.get("usage"), dict) else {}
+                    u_raw = pd.get("rawUsage") if isinstance(pd.get("rawUsage"), dict) else {}
+                    u_pd = pd.get("usage") if isinstance(pd.get("usage"), dict) else {}
+                    u_top = obj.get("usage") if isinstance(obj.get("usage"), dict) else {}
+                    if not (u_msg or u_raw or u_pd or u_top):
+                        continue
+                    dt = _parse_timestamp_utc(obj.get("timestamp") or msg.get("timestamp"))
+                    if dt is None:
+                        continue
+                    day = (dt + ctx.tz_delta).strftime("%Y-%m-%d")
+                    if day < ctx.cutoff_day:
+                        continue
+                    mid = str(
+                        pd.get("messageId")
+                        or msg.get("id")
+                        or obj.get("requestId")
+                        or f"_ln_{idx_ln}"
+                    )
+                    raw_in = _first_pos(
+                        u_msg.get("input_tokens"),
+                        u_raw.get("prompt_tokens"),
+                        u_top.get("input_tokens"),
+                        u_top.get("prompt_tokens"),
+                        u_pd.get("inputTokens"),
+                    )
+                    out = _first_pos(
+                        u_msg.get("output_tokens"),
+                        u_raw.get("completion_tokens"),
+                        u_top.get("output_tokens"),
+                        u_top.get("completion_tokens"),
+                        u_pd.get("outputTokens"),
+                    )
+                    ptd = (
+                        u_raw.get("prompt_tokens_details")
+                        if isinstance(u_raw.get("prompt_tokens_details"), dict)
+                        else {}
+                    )
+                    cr = _first_pos(
+                        u_msg.get("cache_read_input_tokens"),
+                        u_raw.get("cache_read_input_tokens"),
+                        u_raw.get("prompt_cache_hit_tokens"),
+                        ptd.get("cached_tokens"),
+                        u_top.get("cache_read_input_tokens"),
+                        u_top.get("cached_input_tokens"),
+                    )
+                    cw = _first_pos(
+                        u_msg.get("cache_creation_input_tokens"),
+                        u_raw.get("cache_creation_input_tokens"),
+                        u_raw.get("prompt_cache_write_tokens"),
+                        u_top.get("cache_creation_input_tokens"),
+                    )
+                    otd = (
+                        u_msg.get("output_tokens_details")
+                        if isinstance(u_msg.get("output_tokens_details"), dict)
+                        else {}
+                    )
+                    ctd = (
+                        u_raw.get("completion_tokens_details")
+                        if isinstance(u_raw.get("completion_tokens_details"), dict)
+                        else {}
+                    )
+                    reas = _first_pos(
+                        otd.get("thinking_tokens"),
+                        otd.get("reasoning_tokens"),
+                        u_raw.get("completion_thinking_tokens"),
+                        ctd.get("reasoning_tokens"),
+                        u_top.get("reasoning_tokens"),
+                    )
+                    miss = u_raw.get("prompt_cache_miss_tokens")
+                    tot = _first_pos(
+                        u_msg.get("total_tokens"),
+                        u_raw.get("total_tokens"),
+                        u_top.get("total_tokens"),
+                    )
+                    if isinstance(miss, (int, float)) and not isinstance(miss, bool) and cr > 0:
+                        inp = _nonneg_int(miss)
+                    elif tot > 0 and cr > 0 and raw_in >= cr and tot == raw_in + out:
+                        inp = max(0, raw_in - cr)
+                    else:
+                        inp = raw_in
+                    model_name = _clean_dim(
+                        msg.get("model")
+                        or pd.get("model")
+                        or pd.get("requestModelId")
+                        or obj.get("model"),
+                        "unknown",
+                        160,
+                    )
+                    seen_ids[mid] = (dt, day, model_name, inp, out, cr, cw, reas)
+            for dt, day, model_name, inp, out, cr, cw, reas in seen_ids.values():
+                if not (inp or out or cr or cw):
+                    continue
+                if ctx.is_gw_dup(day, inp, out, cr):
+                    continue
+                ctx.touch(dt)
+                prov = (
+                    model_name.split("/", 1)[0][:120] if "/" in model_name else ""
+                ) or "codebuddy-native"
+                _bucket_add(
+                    ctx.buckets,
+                    day=day,
+                    provider=prov,
+                    model=model_name,
+                    agent="codebuddy",
+                    ok=True,
+                    inp=inp,
+                    out=out,
+                    cr=cr,
+                    cw=cw,
+                    reasoning=reas,
+                )
+        except OSError as exc:
+            logger.debug("Skipping unreadable CodeBuddy session (%s): %s", p.name, exc)
+            continue
+
+
+def _collect_qoder(ctx: _LocalCollectContext, home: pathlib.Path) -> None:
+    qoder_found = False
+    for base in (home / ".qoder" / "projects", home / ".qoder-cn" / "projects"):
+        if not base.is_dir():
+            continue
+        qoder_found = True
+        for p in base.rglob("*.jsonl"):
+            try:
+                if p.stat().st_mtime < ctx.cutoff_mtime:
+                    continue
+                seen_ids: dict[str, tuple[datetime, str, str, int, int, int, int, int]] = {}
+                with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                    for idx_ln, ln in enumerate(fh):
+                        if '"usage"' not in ln:
+                            continue
+                        try:
+                            obj = json.loads(ln)
+                        except (json.JSONDecodeError, ValueError, TypeError):
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+                        u = (
+                            msg.get("usage")
+                            if isinstance(msg.get("usage"), dict)
+                            else (obj.get("usage") if isinstance(obj.get("usage"), dict) else None)
+                        )
+                        if not u:
+                            continue
+                        dt = _parse_timestamp_utc(obj.get("timestamp") or msg.get("timestamp"))
+                        if dt is None:
+                            continue
+                        day = (dt + ctx.tz_delta).strftime("%Y-%m-%d")
+                        if day < ctx.cutoff_day:
+                            continue
+                        mid = str(
+                            msg.get("id")
+                            or u.get("request_id")
+                            or obj.get("requestId")
+                            or f"_ln_{idx_ln}"
+                        )
+                        has_anthropic_in = u.get("input_tokens") is not None
+                        raw_in = _first_pos(u.get("input_tokens"), u.get("prompt_tokens"))
+                        out = _first_pos(u.get("output_tokens"), u.get("completion_tokens"))
+                        ptd = (
+                            u.get("prompt_tokens_details")
+                            if isinstance(u.get("prompt_tokens_details"), dict)
+                            else {}
+                        )
+                        otd = (
+                            u.get("output_tokens_details")
+                            if isinstance(u.get("output_tokens_details"), dict)
+                            else {}
+                        )
+                        ctd = (
+                            u.get("completion_tokens_details")
+                            if isinstance(u.get("completion_tokens_details"), dict)
+                            else {}
+                        )
+                        cr = _first_pos(
+                            u.get("cache_read_input_tokens"),
+                            u.get("cached_input_tokens"),
+                            u.get("prompt_cache_hit_tokens"),
+                            ptd.get("cached_tokens"),
+                        )
+                        cw = _first_pos(
+                            u.get("cache_creation_input_tokens"),
+                            u.get("cache_write_input_tokens"),
+                            u.get("prompt_cache_write_tokens"),
+                        )
+                        reas = _first_pos(
+                            otd.get("thinking_tokens"),
+                            otd.get("reasoning_tokens"),
+                            ctd.get("reasoning_tokens"),
+                            u.get("reasoning_tokens"),
+                        )
+                        tot = _nonneg_int(u.get("total_tokens"))
+                        if not has_anthropic_in and cr > 0 and raw_in >= cr:
+                            inp = max(0, raw_in - cr)
+                        elif tot > 0 and cr > 0 and raw_in >= cr and tot == raw_in + out:
+                            inp = max(0, raw_in - cr)
+                        else:
+                            inp = raw_in
+                        model_name = _clean_dim(
+                            msg.get("model") or obj.get("model"), "unknown", 160
+                        )
+                        seen_ids[mid] = (dt, day, model_name, inp, out, cr, cw, reas)
+                for dt, day, model_name, inp, out, cr, cw, reas in seen_ids.values():
+                    if not (inp or out or cr or cw):
+                        continue
+                    if ctx.is_gw_dup(day, inp, out, cr):
+                        continue
+                    ctx.touch(dt)
+                    prov = (
+                        model_name.split("/", 1)[0][:120] if "/" in model_name else ""
+                    ) or "qoder-native"
+                    _bucket_add(
+                        ctx.buckets,
+                        day=day,
+                        provider=prov,
+                        model=model_name,
+                        agent="qoder",
+                        ok=True,
+                        inp=inp,
+                        out=out,
+                        cr=cr,
+                        cw=cw,
+                        reasoning=reas,
+                    )
+            except OSError as exc:
+                logger.debug("Skipping unreadable Qoder session (%s): %s", p.name, exc)
+                continue
+    if qoder_found:
+        ctx.sources_found.append("qoder")
+
+
 def _collect_local_sync(
     days: int,
     tz_offset_minutes: int,
@@ -552,6 +968,9 @@ def _collect_local_sync(
     _collect_claude(ctx, home)
     _collect_pi(ctx, home)
     _collect_opencode(ctx, home)
+    _collect_hermes(ctx, home)
+    _collect_codebuddy(ctx, home)
+    _collect_qoder(ctx, home)
 
     if not ctx.sources_found:
         return {"status": "missing", "source_path": None, "computer_id": None, "buckets": []}

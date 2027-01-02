@@ -1,6 +1,8 @@
-"""Fleet matrix, config compare, and quota summary CLI commands."""
+"""Fleet matrix, config compare, quota summary, and export CLI commands."""
 
 from __future__ import annotations
+
+import asyncio
 
 from sqlalchemy import select
 
@@ -11,10 +13,12 @@ from agent_fleet.cli_commands.common import (
     EXIT_USAGE,
     _emit_error,
     _print_json,
+    _redact_cli_text,
+    _sanitize_cli_struct,
     resolve_cli_attr,
 )
 from agent_fleet.db import session_scope
-from agent_fleet.services import diff, magpie_quota, quota_store
+from agent_fleet.services import diff, export, magpie_quota, quota_store
 
 
 def _matches_host(rt, host_filter: str | None) -> bool:
@@ -315,6 +319,31 @@ def _compact_quota_accounts(quota: dict | None) -> list[dict]:
     return out
 
 
+async def _refresh_imported_quota_accounts(quota_store_mod, accounts: list[dict]) -> dict:
+    refreshed: list[str] = []
+    failed: list[dict[str, str | None]] = []
+    for acc in accounts:
+        acc_id = acc.get("id")
+        if not acc_id:
+            continue
+        try:
+            await quota_store_mod.refresh_account(acc_id)
+            refreshed.append(acc_id)
+        except Exception as exc:
+            failed.append(
+                {
+                    "id": acc_id,
+                    "provider": acc.get("provider"),
+                    "error": sanitize.sanitize_text(str(exc)) or type(exc).__name__,
+                }
+            )
+    return {
+        "attempted": len(refreshed) + len(failed),
+        "refreshed": refreshed,
+        "failed": failed,
+    }
+
+
 def cmd_quotas(settings, args):
     session_scope_fn = resolve_cli_attr("session_scope", session_scope)
     quota_store_mod = resolve_cli_attr("quota_store", quota_store)
@@ -375,13 +404,27 @@ def cmd_quotas(settings, args):
     runtime_quotas.sort(key=lambda x: ((x["host"] or ""), x["runtime_key"] or "", x["agent"]))
 
     imported_error = None
-    imported_accounts = []
+    refresh_summary = None
     try:
         raw_imported = quota_store_mod.list_accounts()
     except ValueError as exc:
         raw_imported = []
         imported_error = sanitize.sanitize_text(str(exc))
 
+    if getattr(args, "refresh", False) and imported_error is None:
+        targets = [
+            acc
+            for acc in raw_imported
+            if not args.agent or acc.get("agent") == args.agent or acc.get("provider") == args.agent
+        ]
+        refresh_summary = asyncio.run(_refresh_imported_quota_accounts(quota_store_mod, targets))
+        try:
+            raw_imported = quota_store_mod.list_accounts()
+        except ValueError as exc:
+            raw_imported = []
+            imported_error = sanitize.sanitize_text(str(exc))
+
+    imported_accounts = []
     for acc in raw_imported:
         if args.agent and acc.get("agent") != args.agent and acc.get("provider") != args.agent:
             continue
@@ -428,6 +471,123 @@ def cmd_quotas(settings, args):
         "imported_accounts": imported_accounts,
         "sources": sources,
     }
+    if refresh_summary is not None:
+        payload["refresh"] = refresh_summary
     if imported_error:
         payload["imported_accounts_error"] = imported_error
     _print_json(payload)
+
+
+def _sanitize_export_payload(data: dict) -> dict:
+    clean = dict(data)
+    hosts_out = []
+    for host_entry in data.get("hosts") or []:
+        h_copy = dict(host_entry)
+        rt = dict(h_copy.get("runtime") or {})
+        if rt.get("last_error"):
+            rt["last_error"] = sanitize.sanitize_text(rt["last_error"])
+        h_copy["runtime"] = rt
+
+        agents_out = []
+        for ag in h_copy.get("agents") or []:
+            ag_copy = dict(ag)
+            if ag_copy.get("error"):
+                ag_copy["error"] = sanitize.sanitize_text(ag_copy["error"])
+            cfg = ag_copy.get("config")
+            if isinstance(cfg, dict):
+                cfg_copy = dict(cfg)
+                raw_url = cfg_copy.get("base_url")
+                if raw_url:
+                    masked_url, changed = sanitize.mask_url(raw_url)
+                    cfg_copy["base_url"] = masked_url
+                    cfg_copy["base_url_masked"] = bool(cfg_copy.get("base_url_masked") or changed)
+                for key in ("model", "provider"):
+                    if cfg_copy.get(key) is not None:
+                        cfg_copy[key] = sanitize.redact_value(cfg_copy[key])
+                for key in ("mcp_servers", "skills", "settings", "quota", "unsupported_fields"):
+                    if cfg_copy.get(key) is not None:
+                        cfg_copy[key] = _sanitize_cli_struct(
+                            cfg_copy[key], drop_secret_keys=True, truncate=True
+                        )
+                if cfg_copy.get("warnings") is not None:
+                    cfg_copy["warnings"] = [
+                        _redact_cli_text(w, truncate=True) if isinstance(w, str) else w
+                        for w in (cfg_copy["warnings"] or [])
+                    ]
+                ag_copy["config"] = cfg_copy
+            agents_out.append(ag_copy)
+        h_copy["agents"] = agents_out
+        hosts_out.append(h_copy)
+    clean["hosts"] = hosts_out
+    return clean
+
+
+def cmd_export(settings, args):
+    session_scope_fn = resolve_cli_attr("session_scope", session_scope)
+    resolve_target_fn = resolve_cli_attr("_resolve_runtime_target", _resolve_runtime_target)
+    agent_ids_fn = resolve_cli_attr("agent_ids", agent_ids)
+    export_mod = resolve_cli_attr("export", export)
+
+    known_agents = agent_ids_fn()
+    if args.agent and args.agent not in known_agents:
+        _emit_error(
+            f"unknown agent: {args.agent}",
+            code="invalid_arguments",
+            exit_code=EXIT_USAGE,
+            json_mode=args.json,
+            command="export",
+            hint=f"Known agents: {', '.join(known_agents)}",
+        )
+
+    runtime_id = None
+    if args.runtime:
+        with session_scope_fn() as s:
+            rt = resolve_target_fn(s, args.runtime)
+            if rt is None:
+                _emit_error(
+                    f"runtime not found: {args.runtime}",
+                    code="not_found",
+                    exit_code=EXIT_USAGE,
+                    json_mode=args.json,
+                    command="export",
+                )
+            runtime_id = rt.id
+
+    hidden = None
+    if runtime_id is None:
+        with session_scope_fn() as s:
+            hidden = [
+                r.id
+                for r in s.execute(select(models.Runtime)).scalars()
+                if r.host is None or not r.host.enabled
+            ]
+
+    raw = export_mod.build_export(
+        runtime_id=runtime_id,
+        agent_id=args.agent,
+        detected_only=bool(args.detected_only),
+        exclude_runtime_ids=hidden,
+    )
+    payload = _sanitize_export_payload(raw)
+
+    if args.json:
+        _print_json(payload)
+        return
+
+    counts = payload.get("counts") or {}
+    print(
+        f"Agent Fleet Export ({payload.get('schema', 'export')}, "
+        f"runtimes={counts.get('runtimes', 0)}, "
+        f"installations={counts.get('installations', 0)})"
+    )
+    for host_entry in payload.get("hosts") or []:
+        rt = host_entry.get("runtime") or {}
+        print(
+            f"  {host_entry.get('host')}/{rt.get('key')} "
+            f"({rt.get('kind')}, reachable={rt.get('reachable')})"
+        )
+        for ag in host_entry.get("agents") or []:
+            cfg = ag.get("config") or {}
+            model = cfg.get("model") or "-"
+            ver = ag.get("version") or "-"
+            print(f"    - {ag.get('agent')}: {ag.get('status')} version={ver} model={model}")

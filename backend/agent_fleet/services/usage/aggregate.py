@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
 
@@ -44,6 +45,42 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def _parse_timestamp_utc(raw: Any) -> datetime | None:
+    """Parse ISO-8601 string or Unix epoch (seconds/milliseconds) into UTC datetime."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if not math.isfinite(val) or val <= 0:
+            return None
+        if val >= 1e12:
+            val /= 1000.0
+        try:
+            return datetime.fromtimestamp(val, tz=timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            return None
+    if isinstance(raw, str):
+        dt = _parse_iso_utc(raw)
+        if dt is not None:
+            return dt
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            val = float(text)
+        except ValueError:
+            return None
+        if not math.isfinite(val) or val <= 0:
+            return None
+        if val >= 1e12:
+            val /= 1000.0
+        try:
+            return datetime.fromtimestamp(val, tz=timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            return None
+    return None
+
+
 def _clean_dim(value: Any, fallback: str = "unknown", max_len: int = 160) -> str:
     if not isinstance(value, str):
         return fallback
@@ -68,6 +105,7 @@ def _bucket_add(
     reasoning: int = 0,
     ms: int = 0,
     ttft_ms: int = 0,
+    requests: int = 1,
 ) -> None:
     key = (day, provider, model, agent)
     b = buckets.get(key)
@@ -92,11 +130,12 @@ def _bucket_add(
         }
         buckets[key] = b
 
-    b["requests"] += 1
+    req_count = _nonneg_int(requests) or 1
+    b["requests"] += req_count
     if ok:
-        b["ok_requests"] += 1
+        b["ok_requests"] += req_count
     else:
-        b["error_requests"] += 1
+        b["error_requests"] += req_count
     b["input_tokens"] += inp
     b["output_tokens"] += out
     b["cache_read_tokens"] += cr

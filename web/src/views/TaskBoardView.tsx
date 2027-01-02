@@ -11,6 +11,7 @@ import {
 } from '../taskApi'
 import { useI18n } from '../i18n'
 import { usePolling } from '../hooks/usePolling'
+import { serializeHashRoute } from '../hooks/useHashRoute'
 import {
   ISSUE_TEMPLATE,
   emptyTaskDraft,
@@ -30,14 +31,19 @@ import './taskBoard.css'
 export default function TaskBoardView({
   refreshSignal = 0,
   setToast,
+  focusTaskId,
 }: {
   refreshSignal?: number
   setToast?: (message: string) => void
+  focusTaskId?: string
 }) {
   const { t, language } = useI18n()
   const zh = language === 'zh'
 
-  const [boardMode, setBoardMode] = useState<'github' | 'local'>('github')
+  const [boardMode, setBoardMode] = useState<'github' | 'local'>(() =>
+    focusTaskId ? 'local' : 'github'
+  )
+  const lastAppliedFocusTaskRef = useRef<string | null>(null)
 
   // GitHub Board States
   const [ghBoard, setGhBoard] = useState<GitHubBoardResponse | null>(null)
@@ -133,7 +139,7 @@ export default function TaskBoardView({
     }
   }
 
-  const openLocal = (task: FleetTask) => {
+  const openLocal = useCallback((task: FleetTask) => {
     setSelectedId(task.id)
     setDraft({
       title: task.title,
@@ -144,7 +150,29 @@ export default function TaskBoardView({
     setError('')
     setConfirmRetryOpen(false)
     setCopiedSession(false)
-  }
+  }, [])
+
+  // Switch to local board mode when a new deep-linked focusTaskId arrives
+  useEffect(() => {
+    if (!focusTaskId) {
+      lastAppliedFocusTaskRef.current = null
+      return
+    }
+    if (lastAppliedFocusTaskRef.current !== focusTaskId) {
+      setBoardMode('local')
+    }
+  }, [focusTaskId])
+
+  // Open the deep-linked local task once when task data loads (preserving manual selection afterwards)
+  useEffect(() => {
+    if (!focusTaskId || boardMode !== 'local') return
+    if (lastAppliedFocusTaskRef.current === focusTaskId) return
+    const matched = tasks.find((task) => task.id === focusTaskId)
+    if (matched) {
+      lastAppliedFocusTaskRef.current = focusTaskId
+      openLocal(matched)
+    }
+  }, [focusTaskId, boardMode, tasks, openLocal])
 
   const handleCopySessionId = async (sessionId: string) => {
     if (!sessionId) return
@@ -428,7 +456,14 @@ export default function TaskBoardView({
           onSave={handleSaveLocalTask}
           onCopySessionId={handleCopySessionId}
           onViewSession={() => {
-            window.location.hash = '#sessions'
+            const linkedSessionId =
+              selected?.recovery_info?.session_locator?.session_id ||
+              selected?.recovery_info?.session_id ||
+              selected?.stages?.find((stage) => stage.session_id)?.session_id ||
+              null
+            window.location.hash = linkedSessionId
+              ? serializeHashRoute('sessions', { id: linkedSessionId })
+              : serializeHashRoute('sessions')
             setDraft(null)
           }}
           onSetConfirmRetryOpen={setConfirmRetryOpen}
