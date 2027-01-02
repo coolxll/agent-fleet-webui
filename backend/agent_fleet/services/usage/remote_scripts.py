@@ -9,7 +9,7 @@ def _build_posix_collector_script(days: int, tz_offset_minutes: int) -> str:
     days_clamped = max(1, min(int(days), MAX_SYNC_DAYS))
     tz_min = int(tz_offset_minutes)
     return f"""
-import json, os, pathlib, shutil, sqlite3, subprocess, sys
+import json, math, os, pathlib, shutil, sqlite3, subprocess, sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -29,7 +29,26 @@ def nonneg(v):
     except (TypeError, ValueError):
         return 0
 
+def first_pos(*vals):
+    for v in vals:
+        n = nonneg(v)
+        if n > 0:
+            return n
+    return 0
+
 def parse_ts(raw):
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if not math.isfinite(val) or val <= 0:
+            return None
+        if val >= 1e12:
+            val /= 1000.0
+        try:
+            return datetime.fromtimestamp(val, tz=timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            return None
     if not isinstance(raw, str) or not raw.strip():
         return None
     s = raw.strip()
@@ -37,9 +56,18 @@ def parse_ts(raw):
         s = s[:-1] + "+00:00"
     try:
         dt = datetime.fromisoformat(s)
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
     except ValueError:
+        pass
+    try:
+        val = float(s)
+        if not math.isfinite(val) or val <= 0:
+            return None
+        if val >= 1e12:
+            val /= 1000.0
+        return datetime.fromtimestamp(val, tz=timezone.utc)
+    except (ValueError, OSError, OverflowError):
         return None
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 def clean(v, fb, ml):
     if not isinstance(v, str):
@@ -62,7 +90,7 @@ def touch(dt):
         last_dt = dt
         last_at = dt.isoformat().replace("+00:00", "Z")
 
-def add_b(day, prov, mod, ag, ok, inp, out, cr, cw, reas=0, ms=0, ttft=0):
+def add_b(day, prov, mod, ag, ok, inp, out, cr, cw, reas=0, ms=0, ttft=0, reqs=1):
     k = (day, prov, mod, ag)
     b = buckets.get(k)
     if b is None:
@@ -74,11 +102,12 @@ def add_b(day, prov, mod, ag, ok, inp, out, cr, cw, reas=0, ms=0, ttft=0):
             "total_ms": 0, "latency_count": 0, "total_ttft_ms": 0, "ttft_count": 0,
         }}
         buckets[k] = b
-    b["requests"] += 1
+    rc = nonneg(reqs) or 1
+    b["requests"] += rc
     if ok:
-        b["ok_requests"] += 1
+        b["ok_requests"] += rc
     else:
-        b["error_requests"] += 1
+        b["error_requests"] += rc
     b["input_tokens"] += inp
     b["output_tokens"] += out
     b["cache_read_tokens"] += cr
@@ -351,6 +380,158 @@ if oc_db.is_file():
     except (sqlite3.Error, OSError):
         pass
 
+# 7. Hermes (~/.hermes/state.db)
+hermes_db = home / ".hermes" / "state.db"
+if hermes_db.is_file():
+    sources.append("hermes")
+    try:
+        con = sqlite3.connect(f"{{hermes_db.resolve().as_uri()}}?mode=ro", uri=True, timeout=5)
+        try:
+            tbls = {{str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() if r and r[0]}}
+            seen_sids = set()
+
+            def _add_hermes(m_raw, p_raw, c_raw, i_raw, o_raw, cr_raw, cw_raw, r_raw, ts_raw):
+                inp = nonneg(i_raw); out = nonneg(o_raw)
+                cr = nonneg(cr_raw); cw = nonneg(cw_raw); reas = nonneg(r_raw)
+                if not (inp or out or cr or cw): return
+                dt = parse_ts(ts_raw)
+                if not dt: return
+                day = (dt + tz_delta).strftime("%Y-%m-%d")
+                if day < cutoff_day: return
+                if is_gw_dup(day, inp, out, cr): return
+                touch(dt)
+                mod = clean(m_raw, "unknown", 160)
+                prov = clean(p_raw, "", 120)
+                if not prov:
+                    prov = (mod.split("/", 1)[0][:120] if "/" in mod else "") or "hermes-native"
+                add_b(day, prov, mod, "hermes", True, inp, out, cr, cw, reas, reqs=(nonneg(c_raw) or 1))
+
+            if "session_model_usage" in tbls:
+                scols = {{str(r[1]) for r in con.execute("PRAGMA table_info(session_model_usage)").fetchall() if len(r) > 1 and r[1]}}
+                if scols & {{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"}}:
+                    sel = ", ".join(c if c in scols else "NULL" for c in ("session_id", "model", "billing_provider", "api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "last_seen", "first_seen"))
+                    for row in con.execute(f"SELECT {{sel}} FROM session_model_usage").fetchall():
+                        if isinstance(row[0], str) and row[0]: seen_sids.add(row[0])
+                        _add_hermes(row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9] if row[9] is not None else row[10])
+
+            if "sessions" in tbls:
+                scols = {{str(r[1]) for r in con.execute("PRAGMA table_info(sessions)").fetchall() if len(r) > 1 and r[1]}}
+                if scols & {{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"}}:
+                    sel = ", ".join(c if c in scols else "NULL" for c in ("id", "model", "billing_provider", "api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "last_activity_at", "ended_at", "started_at"))
+                    for row in con.execute(f"SELECT {{sel}} FROM sessions").fetchall():
+                        if isinstance(row[0], str) and row[0] in seen_sids: continue
+                        ts_v = row[9] if row[9] is not None else (row[10] if row[10] is not None else row[11])
+                        _add_hermes(row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], ts_v)
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        pass
+
+# 8. CodeBuddy (~/.codebuddy/projects/*/*.jsonl)
+cb_root = home / ".codebuddy" / "projects"
+if cb_root.is_dir():
+    sources.append("codebuddy")
+    for p in cb_root.rglob("*.jsonl"):
+        try:
+            if p.stat().st_mtime < cutoff_mtime: continue
+            seen_ids = {{}}
+            with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                for idx_ln, ln in enumerate(fh):
+                    if '"usage"' not in ln and '"rawUsage"' not in ln: continue
+                    try: obj = json.loads(ln)
+                    except (json.JSONDecodeError, ValueError, TypeError): continue
+                    if not isinstance(obj, dict): continue
+                    msg = obj.get("message") if isinstance(obj.get("message"), dict) else {{}}
+                    pd = obj.get("providerData") if isinstance(obj.get("providerData"), dict) else {{}}
+                    u_msg = msg.get("usage") if isinstance(msg.get("usage"), dict) else {{}}
+                    u_raw = pd.get("rawUsage") if isinstance(pd.get("rawUsage"), dict) else {{}}
+                    u_pd = pd.get("usage") if isinstance(pd.get("usage"), dict) else {{}}
+                    u_top = obj.get("usage") if isinstance(obj.get("usage"), dict) else {{}}
+                    if not (u_msg or u_raw or u_pd or u_top): continue
+                    dt = parse_ts(obj.get("timestamp") or msg.get("timestamp"))
+                    if not dt: continue
+                    day = (dt + tz_delta).strftime("%Y-%m-%d")
+                    if day < cutoff_day: continue
+                    mid = str(pd.get("messageId") or msg.get("id") or obj.get("requestId") or f"_ln_{{idx_ln}}")
+                    raw_in = first_pos(u_msg.get("input_tokens"), u_raw.get("prompt_tokens"), u_top.get("input_tokens"), u_top.get("prompt_tokens"), u_pd.get("inputTokens"))
+                    out = first_pos(u_msg.get("output_tokens"), u_raw.get("completion_tokens"), u_top.get("output_tokens"), u_top.get("completion_tokens"), u_pd.get("outputTokens"))
+                    ptd = u_raw.get("prompt_tokens_details") if isinstance(u_raw.get("prompt_tokens_details"), dict) else {{}}
+                    cr = first_pos(u_msg.get("cache_read_input_tokens"), u_raw.get("cache_read_input_tokens"), u_raw.get("prompt_cache_hit_tokens"), ptd.get("cached_tokens"), u_top.get("cache_read_input_tokens"), u_top.get("cached_input_tokens"))
+                    cw = first_pos(u_msg.get("cache_creation_input_tokens"), u_raw.get("cache_creation_input_tokens"), u_raw.get("prompt_cache_write_tokens"), u_top.get("cache_creation_input_tokens"))
+                    otd = u_msg.get("output_tokens_details") if isinstance(u_msg.get("output_tokens_details"), dict) else {{}}
+                    ctd = u_raw.get("completion_tokens_details") if isinstance(u_raw.get("completion_tokens_details"), dict) else {{}}
+                    reas = first_pos(otd.get("thinking_tokens"), otd.get("reasoning_tokens"), u_raw.get("completion_thinking_tokens"), ctd.get("reasoning_tokens"), u_top.get("reasoning_tokens"))
+                    miss = u_raw.get("prompt_cache_miss_tokens")
+                    tot = first_pos(u_msg.get("total_tokens"), u_raw.get("total_tokens"), u_top.get("total_tokens"))
+                    if isinstance(miss, (int, float)) and not isinstance(miss, bool) and cr > 0:
+                        inp = nonneg(miss)
+                    elif tot > 0 and cr > 0 and raw_in >= cr and tot == raw_in + out:
+                        inp = max(0, raw_in - cr)
+                    else:
+                        inp = raw_in
+                    mod = clean(msg.get("model") or pd.get("model") or pd.get("requestModelId") or obj.get("model"), "unknown", 160)
+                    seen_ids[mid] = (dt, day, mod, inp, out, cr, cw, reas)
+            for dt, day, mod, inp, out, cr, cw, reas in seen_ids.values():
+                if not (inp or out or cr or cw): continue
+                if is_gw_dup(day, inp, out, cr): continue
+                touch(dt)
+                prov = (mod.split("/", 1)[0][:120] if "/" in mod else "") or "codebuddy-native"
+                add_b(day, prov, mod, "codebuddy", True, inp, out, cr, cw, reas)
+        except OSError:
+            continue
+
+# 9. Qoder (~/.qoder/projects and ~/.qoder-cn/projects)
+q_found = False
+for qbase in (home / ".qoder" / "projects", home / ".qoder-cn" / "projects"):
+    if not qbase.is_dir(): continue
+    q_found = True
+    for p in qbase.rglob("*.jsonl"):
+        try:
+            if p.stat().st_mtime < cutoff_mtime: continue
+            seen_ids = {{}}
+            with p.open("r", encoding="utf-8", errors="ignore") as fh:
+                for idx_ln, ln in enumerate(fh):
+                    if '"usage"' not in ln: continue
+                    try: obj = json.loads(ln)
+                    except (json.JSONDecodeError, ValueError, TypeError): continue
+                    if not isinstance(obj, dict): continue
+                    msg = obj.get("message") if isinstance(obj.get("message"), dict) else {{}}
+                    u = msg.get("usage") if isinstance(msg.get("usage"), dict) else (obj.get("usage") if isinstance(obj.get("usage"), dict) else None)
+                    if not u: continue
+                    dt = parse_ts(obj.get("timestamp") or msg.get("timestamp"))
+                    if not dt: continue
+                    day = (dt + tz_delta).strftime("%Y-%m-%d")
+                    if day < cutoff_day: continue
+                    mid = str(msg.get("id") or u.get("request_id") or obj.get("requestId") or f"_ln_{{idx_ln}}")
+                    has_anth_in = u.get("input_tokens") is not None
+                    raw_in = first_pos(u.get("input_tokens"), u.get("prompt_tokens"))
+                    out = first_pos(u.get("output_tokens"), u.get("completion_tokens"))
+                    ptd = u.get("prompt_tokens_details") if isinstance(u.get("prompt_tokens_details"), dict) else {{}}
+                    otd = u.get("output_tokens_details") if isinstance(u.get("output_tokens_details"), dict) else {{}}
+                    ctd = u.get("completion_tokens_details") if isinstance(u.get("completion_tokens_details"), dict) else {{}}
+                    cr = first_pos(u.get("cache_read_input_tokens"), u.get("cached_input_tokens"), u.get("prompt_cache_hit_tokens"), ptd.get("cached_tokens"))
+                    cw = first_pos(u.get("cache_creation_input_tokens"), u.get("cache_write_input_tokens"), u.get("prompt_cache_write_tokens"))
+                    reas = first_pos(otd.get("thinking_tokens"), otd.get("reasoning_tokens"), ctd.get("reasoning_tokens"), u.get("reasoning_tokens"))
+                    tot = nonneg(u.get("total_tokens"))
+                    if not has_anth_in and cr > 0 and raw_in >= cr:
+                        inp = max(0, raw_in - cr)
+                    elif tot > 0 and cr > 0 and raw_in >= cr and tot == raw_in + out:
+                        inp = max(0, raw_in - cr)
+                    else:
+                        inp = raw_in
+                    mod = clean(msg.get("model") or obj.get("model"), "unknown", 160)
+                    seen_ids[mid] = (dt, day, mod, inp, out, cr, cw, reas)
+            for dt, day, mod, inp, out, cr, cw, reas in seen_ids.values():
+                if not (inp or out or cr or cw): continue
+                if is_gw_dup(day, inp, out, cr): continue
+                touch(dt)
+                prov = (mod.split("/", 1)[0][:120] if "/" in mod else "") or "qoder-native"
+                add_b(day, prov, mod, "qoder", True, inp, out, cr, cw, reas)
+        except OSError:
+            continue
+if q_found:
+    sources.append("qoder")
+
 if not sources:
     print(json.dumps({{"status": "missing", "source_path": None, "computer_id": None, "buckets": []}}))
 else:
@@ -410,7 +591,39 @@ function Test-GwDup([string]$day, [int64]$inp, [int64]$out, [int64]$cr) {{
   return $false
 }}
 
-function Add-Bucket($day, $prov, $mod, $ag, $ok, $inp, $out, $cr, $cw, $reas, $ms, $ttft) {{
+function Parse-TsUtc($raw) {{
+  if ($null -eq $raw -or $raw -is [bool]) {{ return $null }}
+  if ($raw -is [int] -or $raw -is [int64] -or $raw -is [double] -or $raw -is [decimal]) {{
+    $num = [double]$raw
+    if ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or $num -le 0) {{ return $null }}
+    try {{
+      if ($num -ge 1000000000000) {{ return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$num).ToUniversalTime() }}
+      return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]($num * 1000)).ToUniversalTime()
+    }} catch {{ return $null }}
+  }}
+  $s = ([string]$raw).Trim()
+  if (-not $s) {{ return $null }}
+  try {{ return [DateTimeOffset]::Parse($s).ToUniversalTime() }} catch {{}}
+  try {{
+    $num = [double]$s
+    if ([double]::IsNaN($num) -or [double]::IsInfinity($num) -or $num -le 0) {{ return $null }}
+    if ($num -ge 1000000000000) {{ return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$num).ToUniversalTime() }}
+    return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]($num * 1000)).ToUniversalTime()
+  }} catch {{ return $null }}
+}}
+
+function Get-FirstPos([object[]]$vals) {{
+  foreach ($v in $vals) {{
+    if ($null -eq $v) {{ continue }}
+    try {{
+      $n = [int64]$v
+      if ($n -gt 0) {{ return $n }}
+    }} catch {{}}
+  }}
+  return [int64]0
+}}
+
+function Add-Bucket($day, $prov, $mod, $ag, $ok, $inp, $out, $cr, $cw, $reas, $ms, $ttft, [int]$reqCount = 1) {{
   $key = "$day|$prov|$mod|$ag"
   if (-not $buckets.ContainsKey($key)) {{
     $buckets[$key] = @{{
@@ -422,8 +635,9 @@ function Add-Bucket($day, $prov, $mod, $ag, $ok, $inp, $out, $cr, $cw, $reas, $m
     }}
   }}
   $b = $buckets[$key]
-  $b.requests++
-  if ($ok) {{ $b.ok_requests++ }} else {{ $b.error_requests++ }}
+  $rc = if ($reqCount -gt 0) {{ $reqCount }} else {{ 1 }}
+  $b.requests += $rc
+  if ($ok) {{ $b.ok_requests += $rc }} else {{ $b.error_requests += $rc }}
   $b.input_tokens += $inp; $b.output_tokens += $out
   $b.cache_read_tokens += $cr; $b.cache_write_tokens += $cw; $b.reasoning_tokens += $reas
   if ($ms -gt 0) {{ $b.total_ms += $ms; $b.latency_count++ }}
@@ -658,6 +872,203 @@ if (Test-Path -LiteralPath $piBase -PathType Container) {{
         Add-Bucket $day $prov $mod 'pi' $true $inp $out $cr $cw $reas ([int64]0) ([int64]0)
       }}
     }} finally {{ $r.Close() }}
+  }}
+}}
+
+# 6. Hermes native SQLite (~/.hermes/state.db) on Windows (via python3/python if available)
+$hermesDb = Join-Path $env:USERPROFILE '.hermes\\state.db'
+if (Test-Path -LiteralPath $hermesDb -PathType Leaf) {{
+  $sources.Add('hermes')
+  $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue
+  if (-not $pyCmd) {{ $pyCmd = Get-Command python -ErrorAction SilentlyContinue }}
+  if ($pyCmd) {{
+    $pyHermes = @'
+import json, pathlib, sqlite3, sys
+db = pathlib.Path(sys.argv[1])
+try:
+    con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        tbls = {{str(r[0]) for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() if r and r[0]}}
+        seen = set()
+        if "session_model_usage" in tbls:
+            cols = {{str(r[1]) for r in con.execute("PRAGMA table_info(session_model_usage)").fetchall() if len(r) > 1 and r[1]}}
+            if cols & {{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"}}:
+                sel = ", ".join(c if c in cols else "NULL" for c in ("session_id", "model", "billing_provider", "api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "last_seen", "first_seen"))
+                for row in con.execute("SELECT " + sel + " FROM session_model_usage").fetchall():
+                    if isinstance(row[0], str) and row[0]: seen.add(row[0])
+                    print(json.dumps({{"m": row[1], "p": row[2], "c": row[3], "i": row[4], "o": row[5], "cr": row[6], "cw": row[7], "r": row[8], "ts": row[9] if row[9] is not None else row[10]}}))
+        if "sessions" in tbls:
+            cols = {{str(r[1]) for r in con.execute("PRAGMA table_info(sessions)").fetchall() if len(r) > 1 and r[1]}}
+            if cols & {{"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"}}:
+                sel = ", ".join(c if c in cols else "NULL" for c in ("id", "model", "billing_provider", "api_call_count", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "last_activity_at", "ended_at", "started_at"))
+                for row in con.execute("SELECT " + sel + " FROM sessions").fetchall():
+                    if isinstance(row[0], str) and row[0] in seen: continue
+                    ts_v = row[9] if row[9] is not None else (row[10] if row[10] is not None else row[11])
+                    print(json.dumps({{"m": row[1], "p": row[2], "c": row[3], "i": row[4], "o": row[5], "cr": row[6], "cw": row[7], "r": row[8], "ts": ts_v}}))
+    finally:
+        con.close()
+except (sqlite3.Error, OSError, ValueError, TypeError):
+    pass
+'@
+    try {{
+      $hOut = & $pyCmd.Source -c $pyHermes $hermesDb 2>$null
+      foreach ($ln in $hOut) {{
+        if (-not $ln) {{ continue }}
+        try {{ $obj = $ln | ConvertFrom-Json }} catch {{ continue }}
+        $inp = Get-PosInt $obj 'i'
+        $out = Get-PosInt $obj 'o'
+        $cr = Get-PosInt $obj 'cr'
+        $cw = Get-PosInt $obj 'cw'
+        $reas = Get-PosInt $obj 'r'
+        if ($inp -eq 0 -and $out -eq 0 -and $cr -eq 0 -and $cw -eq 0) {{ continue }}
+        $dto = Parse-TsUtc (Get-Prop $obj 'ts')
+        if ($null -eq $dto) {{ continue }}
+        $day = $dto.AddMinutes($tzMin).ToString('yyyy-MM-dd')
+        if ($day -lt $cutoffDay) {{ continue }}
+        if (Test-GwDup $day $inp $out $cr) {{ continue }}
+        $scanned++
+        if ($null -eq $lastDto -or $dto -gt $lastDto) {{ $lastDto = $dto; $lastAt = $dto.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ') }}
+        $modVal = Get-Prop $obj 'm'
+        $mod = if ($modVal -and ([string]$modVal).Trim()) {{ ([string]$modVal).Trim() }} else {{ 'unknown' }}
+        $provVal = Get-Prop $obj 'p'
+        $prov = if ($provVal -and ([string]$provVal).Trim()) {{ ([string]$provVal).Trim() }} elseif ($mod.Contains('/')) {{ $mod.Split('/')[0] }} else {{ 'hermes-native' }}
+        $rc = [int](Get-PosInt $obj 'c')
+        if ($rc -le 0) {{ $rc = 1 }}
+        Add-Bucket $day $prov $mod 'hermes' $true $inp $out $cr $cw $reas ([int64]0) ([int64]0) $rc
+      }}
+    }} catch {{}}
+  }}
+}}
+
+# 7. CodeBuddy native sessions on Windows
+$cbBase = Join-Path $env:USERPROFILE '.codebuddy\\projects'
+if (Test-Path -LiteralPath $cbBase -PathType Container) {{
+  $sources.Add('codebuddy')
+  Get-ChildItem -LiteralPath $cbBase -Recurse -File -Filter '*.jsonl' -ErrorAction SilentlyContinue | ForEach-Object {{
+    if ($_.LastWriteTimeUtc -lt $cutoffUtc) {{ return }}
+    $seenIds = @{{}}
+    $idx = 0
+    $r = [System.IO.StreamReader]::new($_.FullName, [System.Text.Encoding]::UTF8)
+    try {{
+      while ($null -ne ($ln = $r.ReadLine())) {{
+        $idx++
+        if (-not ($ln.Contains('"usage"') -or $ln.Contains('"rawUsage"'))) {{ continue }}
+        try {{ $obj = $ln | ConvertFrom-Json }} catch {{ continue }}
+        $msg = Get-Prop $obj 'message'
+        $pd = Get-Prop $obj 'providerData'
+        $uMsg = Get-Prop $msg 'usage'
+        $uRaw = Get-Prop $pd 'rawUsage'
+        $uPd = Get-Prop $pd 'usage'
+        $uTop = Get-Prop $obj 'usage'
+        if ($null -eq $uMsg -and $null -eq $uRaw -and $null -eq $uPd -and $null -eq $uTop) {{ continue }}
+        $tsRaw = Get-Prop $obj 'timestamp'
+        if ($null -eq $tsRaw) {{ $tsRaw = Get-Prop $msg 'timestamp' }}
+        $dto = Parse-TsUtc $tsRaw
+        if ($null -eq $dto) {{ continue }}
+        $day = $dto.AddMinutes($tzMin).ToString('yyyy-MM-dd')
+        if ($day -lt $cutoffDay) {{ continue }}
+        $mid = Get-Prop $pd 'messageId'
+        if (-not $mid) {{ $mid = Get-Prop $msg 'id' }}
+        if (-not $mid) {{ $mid = Get-Prop $obj 'requestId' }}
+        if (-not $mid) {{ $mid = "_ln_$idx" }}
+        $rawIn = Get-FirstPos @((Get-Prop $uMsg 'input_tokens'), (Get-Prop $uRaw 'prompt_tokens'), (Get-Prop $uTop 'input_tokens'), (Get-Prop $uTop 'prompt_tokens'), (Get-Prop $uPd 'inputTokens'))
+        $out = Get-FirstPos @((Get-Prop $uMsg 'output_tokens'), (Get-Prop $uRaw 'completion_tokens'), (Get-Prop $uTop 'output_tokens'), (Get-Prop $uTop 'completion_tokens'), (Get-Prop $uPd 'outputTokens'))
+        $ptd = Get-Prop $uRaw 'prompt_tokens_details'
+        $cr = Get-FirstPos @((Get-Prop $uMsg 'cache_read_input_tokens'), (Get-Prop $uRaw 'cache_read_input_tokens'), (Get-Prop $uRaw 'prompt_cache_hit_tokens'), (Get-Prop $ptd 'cached_tokens'), (Get-Prop $uTop 'cache_read_input_tokens'), (Get-Prop $uTop 'cached_input_tokens'))
+        $cw = Get-FirstPos @((Get-Prop $uMsg 'cache_creation_input_tokens'), (Get-Prop $uRaw 'cache_creation_input_tokens'), (Get-Prop $uRaw 'prompt_cache_write_tokens'), (Get-Prop $uTop 'cache_creation_input_tokens'))
+        $otd = Get-Prop $uMsg 'output_tokens_details'
+        $ctd = Get-Prop $uRaw 'completion_tokens_details'
+        $reas = Get-FirstPos @((Get-Prop $otd 'thinking_tokens'), (Get-Prop $otd 'reasoning_tokens'), (Get-Prop $uRaw 'completion_thinking_tokens'), (Get-Prop $ctd 'reasoning_tokens'), (Get-Prop $uTop 'reasoning_tokens'))
+        $miss = Get-Prop $uRaw 'prompt_cache_miss_tokens'
+        $tot = Get-FirstPos @((Get-Prop $uMsg 'total_tokens'), (Get-Prop $uRaw 'total_tokens'), (Get-Prop $uTop 'total_tokens'))
+        if ($null -ne $miss -and -not ($miss -is [bool]) -and $cr -gt 0) {{
+          $inp = Get-PosInt $uRaw 'prompt_cache_miss_tokens'
+        }} elseif ($tot -gt 0 -and $cr -gt 0 -and $rawIn -ge $cr -and $tot -eq ($rawIn + $out)) {{
+          $inp = $rawIn - $cr
+        }} else {{
+          $inp = $rawIn
+        }}
+        $modVal = Get-Prop $msg 'model'
+        if (-not $modVal) {{ $modVal = Get-Prop $pd 'model' }}
+        if (-not $modVal) {{ $modVal = Get-Prop $pd 'requestModelId' }}
+        if (-not $modVal) {{ $modVal = Get-Prop $obj 'model' }}
+        $mod = if ($modVal -and ([string]$modVal).Trim()) {{ ([string]$modVal).Trim() }} else {{ 'unknown' }}
+        $seenIds[[string]$mid] = @{{ dto = $dto; day = $day; mod = $mod; inp = $inp; out = $out; cr = $cr; cw = $cw; reas = $reas }}
+      }}
+    }} finally {{ $r.Close() }}
+    foreach ($rec in $seenIds.Values) {{
+      if ($rec.inp -eq 0 -and $rec.out -eq 0 -and $rec.cr -eq 0 -and $rec.cw -eq 0) {{ continue }}
+      if (Test-GwDup $rec.day $rec.inp $rec.out $rec.cr) {{ continue }}
+      $scanned++
+      if ($null -eq $lastDto -or $rec.dto -gt $lastDto) {{ $lastDto = $rec.dto; $lastAt = $rec.dto.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ') }}
+      $prov = if ($rec.mod.Contains('/')) {{ $rec.mod.Split('/')[0] }} else {{ 'codebuddy-native' }}
+      Add-Bucket $rec.day $prov $rec.mod 'codebuddy' $true $rec.inp $rec.out $rec.cr $rec.cw $rec.reas ([int64]0) ([int64]0)
+    }}
+  }}
+}}
+
+# 8. Qoder / Qoder-CN native sessions on Windows
+foreach ($qBase in @(
+  (Join-Path $env:USERPROFILE '.qoder\\projects'),
+  (Join-Path $env:USERPROFILE '.qoder-cn\\projects')
+)) {{
+  if (-not (Test-Path -LiteralPath $qBase -PathType Container)) {{ continue }}
+  if (-not $sources.Contains('qoder')) {{ $sources.Add('qoder') }}
+  Get-ChildItem -LiteralPath $qBase -Recurse -File -Filter '*.jsonl' -ErrorAction SilentlyContinue | ForEach-Object {{
+    if ($_.LastWriteTimeUtc -lt $cutoffUtc) {{ return }}
+    $seenIds = @{{}}
+    $idx = 0
+    $r = [System.IO.StreamReader]::new($_.FullName, [System.Text.Encoding]::UTF8)
+    try {{
+      while ($null -ne ($ln = $r.ReadLine())) {{
+        $idx++
+        if (-not $ln.Contains('"usage"')) {{ continue }}
+        try {{ $obj = $ln | ConvertFrom-Json }} catch {{ continue }}
+        $msg = Get-Prop $obj 'message'
+        $u = Get-Prop $msg 'usage'
+        if ($null -eq $u) {{ $u = Get-Prop $obj 'usage' }}
+        if ($null -eq $u) {{ continue }}
+        $tsRaw = Get-Prop $obj 'timestamp'
+        if ($null -eq $tsRaw) {{ $tsRaw = Get-Prop $msg 'timestamp' }}
+        $dto = Parse-TsUtc $tsRaw
+        if ($null -eq $dto) {{ continue }}
+        $day = $dto.AddMinutes($tzMin).ToString('yyyy-MM-dd')
+        if ($day -lt $cutoffDay) {{ continue }}
+        $mid = Get-Prop $msg 'id'
+        if (-not $mid) {{ $mid = Get-Prop $u 'request_id' }}
+        if (-not $mid) {{ $mid = Get-Prop $obj 'requestId' }}
+        if (-not $mid) {{ $mid = "_ln_$idx" }}
+        $hasAnthIn = ($null -ne (Get-Prop $u 'input_tokens'))
+        $rawIn = Get-FirstPos @((Get-Prop $u 'input_tokens'), (Get-Prop $u 'prompt_tokens'))
+        $out = Get-FirstPos @((Get-Prop $u 'output_tokens'), (Get-Prop $u 'completion_tokens'))
+        $ptd = Get-Prop $u 'prompt_tokens_details'
+        $otd = Get-Prop $u 'output_tokens_details'
+        $ctd = Get-Prop $u 'completion_tokens_details'
+        $cr = Get-FirstPos @((Get-Prop $u 'cache_read_input_tokens'), (Get-Prop $u 'cached_input_tokens'), (Get-Prop $u 'prompt_cache_hit_tokens'), (Get-Prop $ptd 'cached_tokens'))
+        $cw = Get-FirstPos @((Get-Prop $u 'cache_creation_input_tokens'), (Get-Prop $u 'cache_write_input_tokens'), (Get-Prop $u 'prompt_cache_write_tokens'))
+        $reas = Get-FirstPos @((Get-Prop $otd 'thinking_tokens'), (Get-Prop $otd 'reasoning_tokens'), (Get-Prop $ctd 'reasoning_tokens'), (Get-Prop $u 'reasoning_tokens'))
+        $tot = Get-PosInt $u 'total_tokens'
+        if (-not $hasAnthIn -and $cr -gt 0 -and $rawIn -ge $cr) {{
+          $inp = $rawIn - $cr
+        }} elseif ($tot -gt 0 -and $cr -gt 0 -and $rawIn -ge $cr -and $tot -eq ($rawIn + $out)) {{
+          $inp = $rawIn - $cr
+        }} else {{
+          $inp = $rawIn
+        }}
+        $modVal = Get-Prop $msg 'model'
+        if (-not $modVal) {{ $modVal = Get-Prop $obj 'model' }}
+        $mod = if ($modVal -and ([string]$modVal).Trim()) {{ ([string]$modVal).Trim() }} else {{ 'unknown' }}
+        $seenIds[[string]$mid] = @{{ dto = $dto; day = $day; mod = $mod; inp = $inp; out = $out; cr = $cr; cw = $cw; reas = $reas }}
+      }}
+    }} finally {{ $r.Close() }}
+    foreach ($rec in $seenIds.Values) {{
+      if ($rec.inp -eq 0 -and $rec.out -eq 0 -and $rec.cr -eq 0 -and $rec.cw -eq 0) {{ continue }}
+      if (Test-GwDup $rec.day $rec.inp $rec.out $rec.cr) {{ continue }}
+      $scanned++
+      if ($null -eq $lastDto -or $rec.dto -gt $lastDto) {{ $lastDto = $rec.dto; $lastAt = $rec.dto.ToString('yyyy-MM-ddTHH:mm:ss.ffffffZ') }}
+      $prov = if ($rec.mod.Contains('/')) {{ $rec.mod.Split('/')[0] }} else {{ 'qoder-native' }}
+      Add-Bucket $rec.day $prov $rec.mod 'qoder' $true $rec.inp $rec.out $rec.cr $rec.cw $rec.reas ([int64]0) ([int64]0)
+    }}
   }}
 }}
 

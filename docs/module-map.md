@@ -49,9 +49,10 @@ CLI 通过 PEP 621 `[project.scripts]`（`agent-fleet = "agent_fleet.cli:main"`�
 | `cli_commands/common.py` | `AgentFleetArgumentParser`、`resolve_cli_attr` 门面解析器、退出码常量（`0/1/2/130`）、JSON 输出与 stderr 日志抑制 |
 | `cli_commands/parser.py` | 顶层与各子命令 `argparse` 参数树定义（统一支持前置/后置 `--json`） |
 | `cli_commands/runtime_cmds.py` | `sync`、`runtimes`、`probe`、`scan` 子命令 |
-| `cli_commands/fleet_cmds.py` | `matrix`、`compare`、`quotas` 子命令 |
-| `cli_commands/task_cmds.py` | `tasks list`、`tasks create`、`tasks deliver` 子命令 |
-| `cli_commands/ops_cmds.py` | `daemons`、`usage` 子命令 |
+| `cli_commands/fleet_cmds.py` | `matrix`、`compare`、`quotas`（含 `--refresh`）、`export` 子命令 |
+| `cli_commands/session_cmds.py` | `sessions list`（含 `--sync`）、`transcript`、`resume`、`pin` 子命令 |
+| `cli_commands/task_cmds.py` | `tasks list`、`create`、`show`、`update`、`handoff-preview`、`cancel`、`recover`、`deliver` 子命令 |
+| `cli_commands/ops_cmds.py` | `daemons`（含 `--refresh`）、`usage`、`attention`、`updates`（含 `--refresh`）子命令 |
 | `cli_commands/backup_cmds.py` | `backup`、`restore` SQLite 在线备份与离线安全恢复子命令 |
 
 ### 1.4 服务层包 (`backend/agent_fleet/services/`)
@@ -103,8 +104,9 @@ CLI 通过 PEP 621 `[project.scripts]`（`agent-fleet = "agent_fleet.cli:main"`�
 | 路径 | 职责 |
 | --- | --- |
 | `api.ts` + `api/` | `api.ts` 作为向后兼容 barrel（重导出 `./api/index`）；`api/` 按领域拆分客户端基础层（`authFetch`、错误解析）、共享 TypeScript 类型与各业务域请求函数。另有独立域客户端 `daemonApi.ts`、`paseoApi.ts`、`taskApi.ts` |
-| `styles.css` + `styles/` | `styles.css` 按原 CSS 级联顺序 `@import` `styles/` 下的 9 个分片（`tokens.css`、`base.css`、`components.css`、`modals.css`、`workbench.css`、`drawers-settings.css`、`sessions.css`、`tool-cards.css`、`quotas.css`）；局部视图样式位于 `views/{daemons,paseo,taskBoard}.css` |
+| `styles.css` + `styles/` | `styles.css` 按原 CSS 级联顺序 `@import` `styles/` 下的 9 个分片（`tokens.css`、`base.css`、`components.css`、`modals.css`、`workbench.css`、`drawers-settings.css`、`sessions.css`、`tool-cards.css`、`quotas.css`）；局部视图样式位于 `views/{daemons,taskBoard}.css` |
 | `hooks/usePolling.ts` | 零依赖轮询 Hook（`usePolling`）与纯函数调度器（`createPollingController`）：内置异步防重入（`inFlight`）、标签页隐藏暂停（`pauseWhenHidden`）、切回可见刷新（`refreshOnVisible`）与组件卸载清理 |
+| `hooks/useHashRoute.ts` | Hash 深链路由 Hook（`useHashRoute`）与纯函数解析器：同步 `#machines?host=...`、`#tasks?task=...`、`#sessions?id=...`、告警直达链接与浏览器前进/后退 |
 | `context/UpgradesContext.tsx` | 全局升级任务状态上下文 |
 | `i18n/` | 中英文双语词典（`locales.ts`）与 React 上下文（`index.tsx`），由 `locales.test.ts` 保证中英 key 完全对齐 |
 | `utils/` | 通用纯函数工具（`favicon.ts`、`xmlDeconstruct.ts`） |
@@ -114,11 +116,11 @@ CLI 通过 PEP 621 `[project.scripts]`（`agent-fleet = "agent_fleet.cli:main"`�
 | `views/UsageView.tsx` + `views/usage/` | Token 用量统计视图及拆分出的图表/表格/格式化子模块 |
 | `views/SessionsView.tsx` + `views/sessions/` | 多机 Agent 会话浏览器及拆分出的侧栏/对话流/过滤子模块 |
 | `views/AgentsView.tsx` + `views/agents/` | 按 Agent 聚合的跨机配置视图及拆分出的摘要/卡片/详情子模块 |
-| 其他轻量视图 (`views/`) | `Overview.tsx`、`Matrix.tsx`、`Inspector.tsx`、`Diff.tsx`、`MachineView.tsx`、`QuotasView.tsx`、`PaseoView.tsx` |
+| 其他轻量视图 (`views/`) | `Matrix.tsx`、`QuotasView.tsx` |
 | `components/ToolCallView.tsx` + `components/toolCall/` | 会话工具调用结构化渲染器及拆分出的格式/守卫子模块 |
 | `components/SettingsModal.tsx` + `components/settings/` | 系统设置中心弹窗及拆分出的各标签页子模块（认证、通知、调度、备份等） |
 | 其他共享组件 (`components/`) | `AgentDetail`、`AgentIcon`、`AttentionDrawer`、`ErrorBoundary`、`HostConfigModal`、`InstallationDrawer`、`InventoryManager`、`InventoryModal`、`OperationsDrawer`、`QuotaAuthSettingsModal`、`QuotaPanel`、`QuotaSourceSettings`、`TasksDrawer`、`TranscriptFormatter`、`UpgradeModal` |
-| `__tests__/` | Vitest 单元测试套件（8 文件 / 76 用例）：`api.test.ts`、`apiModules.test.ts`、`locales.test.ts`、`taskAndDaemonApi.test.ts`、`usePolling.test.ts`、`viewHelpers.test.ts`、`phase4ViewHelpers.test.ts`、`xmlDeconstruct.test.ts` |
+| `__tests__/` | Vitest 单元测试套件（9 文件 / 92 用例）：`api.test.ts`、`apiModules.test.ts`、`hashRoute.test.ts`、`locales.test.ts`、`taskAndDaemonApi.test.ts`、`usePolling.test.ts`、`viewHelpers.test.ts`、`phase4ViewHelpers.test.ts`、`xmlDeconstruct.test.ts` |
 
 ---
 
