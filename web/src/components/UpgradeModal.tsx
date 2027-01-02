@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import AgentIcon, { agentLabel } from './AgentIcon'
 import { api, getErrorMessage, getUpdateCommand, UpgradeTask } from '../api'
 import { useI18n } from '../i18n'
+import { usePolling } from '../hooks/usePolling'
 
 export type UpgradeTarget = {
   agent: string
@@ -81,41 +82,25 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
   const [upgradeTask, setUpgradeTask] = useState<UpgradeTask | null>(null)
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
   const [showLogs, setShowLogs] = useState(false)
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [pollingTaskId, setPollingTaskId] = useState<string | null>(null)
   const aliveRef = useRef(true)
-
-  const stopPolling = () => {
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current)
-      pollTimerRef.current = null
-    }
-  }
 
   useEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
-      stopPolling()
     }
   }, [])
 
-  const pollTask = (taskId: string) => {
-    stopPolling()
-    if (!aliveRef.current) return
-    pollTimerRef.current = setInterval(async () => {
-      if (!aliveRef.current) {
-        stopPolling()
-        return
-      }
+  usePolling(
+    async () => {
+      if (!pollingTaskId || !aliveRef.current) return
       try {
-        const task = await api.getUpgradeTask(taskId)
-        if (!aliveRef.current) {
-          stopPolling()
-          return
-        }
+        const task = await api.getUpgradeTask(pollingTaskId)
+        if (!aliveRef.current) return
         setUpgradeTask(task)
         if (task.status === 'completed' || task.status === 'failed') {
-          stopPolling()
+          setPollingTaskId(null)
           setUpgrading(false)
           if (task.ok) {
             onUpgraded?.(task)
@@ -124,12 +109,14 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
           }
         }
       } catch {
-        stopPolling()
+        setPollingTaskId(null)
         if (!aliveRef.current) return
         setUpgrading(false)
       }
-    }, 1000)
-  }
+    },
+    1000,
+    { enabled: Boolean(pollingTaskId), pauseWhenHidden: false }
+  )
 
   // Check if an upgrade is already running or recently completed for this target
   useEffect(() => {
@@ -144,7 +131,7 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
           setUpgradeTask(res.active_task)
           if (res.active_task.status === 'running' || res.active_task.status === 'pending') {
             setUpgrading(true)
-            pollTask(res.active_task.task_id)
+            setPollingTaskId(res.active_task.task_id)
           }
         }
       })
@@ -152,7 +139,7 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
 
     return () => {
       alive = false
-      stopPolling()
+      setPollingTaskId(null)
     }
   }, [target.installationId])
 
@@ -219,7 +206,7 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
           setShowLogs(true)
         }
       } else {
-        pollTask(task.task_id)
+        setPollingTaskId(task.task_id)
       }
     } catch (err: unknown) {
       if (!aliveRef.current) return
