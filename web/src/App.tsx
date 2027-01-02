@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, getErrorMessage, type AttentionSummary } from './api'
 import { usePolling } from './hooks/usePolling'
+import { useHashRoute, type ActiveTab } from './hooks/useHashRoute'
 import MachinesView from './views/MachinesView'
 import AgentsView from './views/AgentsView'
 import Matrix from './views/Matrix'
@@ -16,8 +17,6 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { useI18n } from './i18n'
 import { UpgradesProvider, useUpgrades } from './context/UpgradesContext'
 
-type ViewTab = 'machines' | 'agents' | 'quotas' | 'usage' | 'matrix' | 'sessions' | 'tasks' | 'daemons' | 'paseo'
-
 function AppShell({
   toast,
   setToast
@@ -25,7 +24,7 @@ function AppShell({
   toast: string | null
   setToast: (msg: string | null) => void
 }) {
-  const { t, language } = useI18n()
+  const { t } = useI18n()
   const {
     activeCount,
     tasksDrawerOpen,
@@ -35,9 +34,7 @@ function AppShell({
     triggerRefresh
   } = useUpgrades()
 
-  const [tab, setTab] = useState<ViewTab>(() => {
-    return (localStorage.getItem('agent_fleet_active_tab') as ViewTab) || 'machines'
-  })
+  const { tab, params, navigate } = useHashRoute()
   const [runId, setRunId] = useState<string | null>(null)
   const [progress, setProgress] = useState<{
     done: number
@@ -69,14 +66,24 @@ function AppShell({
 
   usePolling(loadAttention, 30000, { refreshOnVisible: true })
 
-  const handleAttentionNavigate = (view: 'machines' | 'tasks') => {
-    handleTabSwitch(view)
-  }
+  const handleTabSwitch = useCallback(
+    (nextTab: ActiveTab) => {
+      navigate(nextTab)
+    },
+    [navigate]
+  )
 
-  const handleTabSwitch = (nextTab: ViewTab) => {
-    setTab(nextTab)
-    localStorage.setItem('agent_fleet_active_tab', nextTab)
-  }
+  const handleAttentionNavigate = useCallback(
+    (view: 'machines' | 'tasks', targetId?: string) => {
+      if (view === 'machines') {
+        navigate('machines', targetId ? { host: targetId } : undefined)
+      } else {
+        navigate('tasks', targetId ? { task: targetId } : undefined)
+      }
+      setAttentionDrawerOpen(false)
+    },
+    [navigate]
+  )
 
   // Poll an in-flight scan
   const activeRunIdRef = useRef<string | null>(runId)
@@ -159,7 +166,7 @@ function AppShell({
               🤖 {t('nav.agents')}
             </button>
             <button
-              className={tab === 'daemons' || tab === 'paseo' ? 'active' : ''}
+              className={tab === 'daemons' ? 'active' : ''}
               onClick={() => handleTabSwitch('daemons')}
             >
               ⚡ {t('nav.daemons')}
@@ -174,7 +181,7 @@ function AppShell({
               className={tab === 'tasks' ? 'active' : ''}
               onClick={() => handleTabSwitch('tasks')}
             >
-              📋 {language === 'zh' ? '任务看板' : 'Task board'}
+              📋 {t('nav.tasks')}
             </button>
             <button
               className={tab === 'quotas' ? 'active' : ''}
@@ -222,18 +229,18 @@ function AppShell({
           <button
             className={'btn small ' + (activeCount > 0 ? 'primary ' : '')}
             onClick={openTasksDrawer}
-            title={language === 'zh' ? '查看扫描和升级等后台任务' : 'Scan and upgrade jobs'}
+            title={t('nav.jobsTitle')}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
             {activeCount > 0 ? (
               <>
                 <span className="spinner small" />
-                <span>{language === 'zh' ? `后台任务 (${activeCount})` : `Jobs (${activeCount})`}</span>
+                <span>{t('nav.jobsRunning', { count: activeCount })}</span>
               </>
             ) : (
               <>
                 <span>📋</span>
-                <span>{language === 'zh' ? '后台任务' : 'Jobs'}</span>
+                <span>{t('nav.jobs')}</span>
               </>
             )}
           </button>
@@ -242,7 +249,7 @@ function AppShell({
             className="btn primary small"
             onClick={scanAll}
             disabled={busy || !!runId}
-            title={language === 'zh' ? '扫描所有已纳管主机' : 'Scan all fleet machines'}
+            title={t('nav.scanAllTitle')}
           >
             {runId ? t('nav.scanning') : `🔄 ${t('nav.scanAll')}`}
           </button>
@@ -287,11 +294,11 @@ function AppShell({
           <button
             className="btn small"
             onClick={() => setShowSettings(true)}
-            title={language === 'zh' ? '管理设置 (资产清单、定时、导出)' : 'Settings'}
+            title={t('nav.settingsTitle')}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
             <span>⚙️</span>
-            <span>{language === 'zh' ? '设置' : 'Settings'}</span>
+            <span>{t('nav.settings')}</span>
           </button>
         </div>
       </header>
@@ -305,13 +312,23 @@ function AppShell({
       )}
 
       <main className="container">
-        {tab === 'machines' && <MachinesView refreshSignal={refreshSignal} />}
+        {tab === 'machines' && (
+          <MachinesView refreshSignal={refreshSignal} focusHostId={params.host} />
+        )}
         {tab === 'agents' && <AgentsView refreshSignal={refreshSignal} />}
-        {(tab === 'daemons' || tab === 'paseo') && (
+        {tab === 'daemons' && (
           <DaemonsView refreshSignal={refreshSignal} setToast={setToast} />
         )}
-        {tab === 'sessions' && <SessionsView setToast={setToast} />}
-        {tab === 'tasks' && <TaskBoardView refreshSignal={refreshSignal} setToast={setToast} />}
+        {tab === 'sessions' && (
+          <SessionsView setToast={setToast} focusSessionId={params.id} />
+        )}
+        {tab === 'tasks' && (
+          <TaskBoardView
+            refreshSignal={refreshSignal}
+            setToast={setToast}
+            focusTaskId={params.task}
+          />
+        )}
         {tab === 'quotas' && <QuotasView refreshSignal={refreshSignal} />}
         {tab === 'usage' && <UsageView refreshSignal={refreshSignal} setToast={setToast} />}
         {tab === 'matrix' && <Matrix refreshSignal={refreshSignal} />}
