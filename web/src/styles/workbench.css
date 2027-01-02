@@ -1,0 +1,211 @@
+/* Tailscale Machines Table */
+.ts-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.ts-table th {
+  padding: 10px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.ts-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.ts-table tr:hover td {
+  background: #171d26;
+}
+.ts-machine-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.ts-machine-name:hover {
+  color: var(--accent);
+}
+.ts-tag-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+.ts-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: rgba(139, 149, 166, 0.12);
+  color: var(--muted);
+  border: 1px solid rgba(139, 149, 166, 0.25);
+}
+.ts-tag.blue {
+  background: rgba(76, 154, 255, 0.12);
+  color: #79b8ff;
+  border-color: rgba(76, 154, 255, 0.3);
+}
+.ts-tag.green {
+  background: rgba(63, 185, 80, 0.12);
+  color: #7ee08a;
+  border-color: rgba(63, 185, 80, 0.3);
+}
+.ts-version-line {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+  font-size: 13px;
+}
+.ts-os-line {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+.ts-agent-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  margin: 2px 4px 2px 0;
+  font-size: 12px;
+}
+.ts-agent-item.behind {
+  border-color: rgba(227, 179, 65, 0.5);
+  background: rgba(227, 179, 65, 0.08);
+}
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.view-switch button {
+  background: var(--panel-2);
+  border: none;
+  color: var(--muted);
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.view-switch button.active {
+  background: var(--border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Brand Logo */
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* Workbench Master-Detail Layout */
+.workbench-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+@media (max-width: 900px) {
+  .workbench-layout {
+    flex-direction: column;
+  }
+  .workbench-sidebar {
+    width: 100% !important;
+  }
+}
+
+.workbench-sidebar {
+  width: 260px;
+  flex: 0 0 auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.workbench-sidebar-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+}
+
+.workbench-nav-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench-nav-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(42, 49, 64, 0.45);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.workbench-nav-item:last-child {
+  border-bottom: none;
+}
+.workbench-nav-item:hover {
+  background: #171f2b;
+}
+.workbench-nav-item.active {
+  background: #1a2434;
+  border-left: 3px solid var(--accent);
+}
+
+.workbench-content {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Horizontal Agent Switcher Strip */
+.agent-switcher-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.agent-switcher-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.agent-switcher-card:hover {
+  border-color: rgba(76, 154, 255, 0.5);
+  transform: translateY(-1px);
+}
+.agent-switcher-card.active {
+  border-color: var(--accent);
+  background: #172233;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.agent-switcher-card.behind {
+  border-color: rgba(227, 179, 65, 0.4);
+}
+
+/* Config Variant Card */
+.config-variant-card {
+  padding: 12px 14px;
+  border-radius: 8px;
+}
