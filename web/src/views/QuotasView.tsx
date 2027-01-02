@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
+  getErrorMessage,
   type ImportedQuotaAccount,
   type QuotaProviderInfo
 } from '../api'
@@ -41,7 +42,7 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
         setAccounts(res.accounts)
         setError(null)
       })
-      .catch((e: any) => setError(String(e.message || e)))
+      .catch((e: unknown) => setError(getErrorMessage(e)))
   }
 
   useEffect(() => {
@@ -127,8 +128,8 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
       setLabel('')
       setShowAdd(false)
       load()
-    } catch (e: any) {
-      setAddError(String(e.message || e))
+    } catch (e: unknown) {
+      setAddError(getErrorMessage(e))
     } finally {
       setSubmitting(false)
     }
@@ -147,8 +148,8 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
         try {
           const updated = await api.refreshQuotaAccount(account.id)
           setAccounts((prev) => (prev || []).map((a) => a.id === updated.id ? updated : a))
-        } catch (e: any) {
-          failures.push(`${account.email || account.label || account.id}: ${String(e.message || e)}`)
+        } catch (e: unknown) {
+          failures.push(`${account.email || account.label || account.id}: ${getErrorMessage(e)}`)
         } finally {
           const id = account.id
           setRefreshing((prev) => {
@@ -167,8 +168,8 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
         try {
           const result = await api.quotaAccounts()
           setAccounts(result.accounts)
-        } catch (e: any) {
-          failures.push(String(e.message || e))
+        } catch (e: unknown) {
+          failures.push(getErrorMessage(e))
         }
       }
       setError(failures.length ? failures.join(' · ') : null)
@@ -184,8 +185,8 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
     try {
       await api.deleteQuotaAccount(account.id)
       load()
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
@@ -194,8 +195,8 @@ export default function QuotasView({ refreshSignal }: { refreshSignal?: number }
     try {
       setCredential(await file.text())
       setAddError(null)
-    } catch (e: any) {
-      setAddError(String(e.message || e))
+    } catch (e: unknown) {
+      setAddError(getErrorMessage(e))
     }
   }
 

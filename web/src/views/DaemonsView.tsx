@@ -5,7 +5,10 @@ import {
   refreshPaseo,
   refreshHerdr,
   type PaseoObservation,
+  type PaseoSession,
   type HerdrObservation,
+  type HerdrSession,
+  type HerdrWorkspace,
 } from '../daemonApi'
 import UpgradeModal, { UpgradeIcon, UpgradeTarget } from '../components/UpgradeModal'
 import { useI18n } from '../i18n'
@@ -45,8 +48,8 @@ type UnifiedDaemonRow = {
   error_code: string | null
   error: string | null
   endpoint: string | null
-  workspaces: any[]
-  sessions: any[]
+  workspaces: HerdrWorkspace[]
+  sessions: Array<HerdrSession | PaseoSession>
   sessions_status: string
   isWin: boolean
 }
@@ -444,7 +447,7 @@ export default function DaemonsView({
   const filteredMachineGroups = useMemo(() => {
     if (statusFilter === 'all') return machineGroups
 
-    const matchStatus = (d?: { status: string; installed?: boolean | null; error?: any; upgrade_available?: boolean; latest_version?: any }) => {
+    const matchStatus = (d?: { status: string; installed?: boolean | null; error?: string | null; upgrade_available?: boolean; latest_version?: string | null }) => {
       if (!d) return false
       if (statusFilter === 'running') return d.status === 'running'
       if (statusFilter === 'stopped') return d.status === 'stopped' || d.status === 'not_ready'

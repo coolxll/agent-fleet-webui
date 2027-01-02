@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   api,
+  getErrorMessage,
   SessionSummary,
   SessionTranscriptResponse
 } from '../api'
@@ -120,8 +121,8 @@ export default function SessionsView({
       } else {
         setSelectedSession(null)
       }
-    } catch (e: any) {
-      setToast(String(e.message || e))
+    } catch (e: unknown) {
+      setToast(getErrorMessage(e))
     } finally {
       setLoading(false)
     }
@@ -145,9 +146,9 @@ export default function SessionsView({
         if (!alive) return
         setTranscript(res)
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
         if (!alive) return
-        setToast(String(e.message || e))
+        setToast(getErrorMessage(e))
       })
       .finally(() => {
         if (alive) setLoadingTranscript(false)
@@ -316,8 +317,8 @@ export default function SessionsView({
         })
       )
       await loadSessions()
-    } catch (e: any) {
-      setToast(String(e.message || e))
+    } catch (e: unknown) {
+      setToast(getErrorMessage(e))
     } finally {
       setSyncing(false)
     }
@@ -334,8 +335,8 @@ export default function SessionsView({
       if (selectedSession && selectedSession.id === sid) {
         setSelectedSession({ ...selectedSession, is_pinned: res.is_pinned })
       }
-    } catch (e: any) {
-      setToast(String(e.message || e))
+    } catch (e: unknown) {
+      setToast(getErrorMessage(e))
     }
   }
 

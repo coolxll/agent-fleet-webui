@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import { getInventoryRaw, validateInventory, saveInventoryRaw } from '../api'
+import {
+  getErrorMessage,
+  getInventoryRaw,
+  validateInventory,
+  saveInventoryRaw,
+  type InventoryValidateResponse,
+} from '../api'
 import { useI18n } from '../i18n'
 import InventoryManager from './InventoryManager'
 
@@ -25,7 +31,7 @@ export default function InventoryModal({ isOpen, onClose, onSaved }: Props) {
   const [validationInfo, setValidationInfo] = useState<{
     valid: boolean
     error: string | null
-    summary?: any
+    summary?: InventoryValidateResponse['summary']
   } | null>(null)
 
   useEffect(() => {
@@ -67,10 +73,10 @@ export default function InventoryModal({ isOpen, onClose, onSaved }: Props) {
         error: res.error,
         summary: res.summary,
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       setValidationInfo({
         valid: false,
-        error: String(err.message || err),
+        error: getErrorMessage(err),
       })
     } finally {
       setValidating(false)
@@ -92,8 +98,8 @@ export default function InventoryModal({ isOpen, onClose, onSaved }: Props) {
         onSaved()
         onClose()
       }, 700)
-    } catch (err: any) {
-      setErrorMsg(String(err.message || err))
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err))
     } finally {
       setSaving(false)
     }

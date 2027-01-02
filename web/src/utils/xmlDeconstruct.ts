@@ -5,9 +5,11 @@
  * Claude Code, Codex, Antigravity / Gemini, OpenCode, Qoder, CodeBuddy, Pi, and Hermes.
  */
 
+export type ToolCallInput = Record<string, unknown> | unknown[] | string | number | boolean | null
+
 export interface DeconstructedToolCall {
   name: string
-  input: Record<string, unknown> | unknown[] | string | number | boolean | null
+  input: ToolCallInput
 }
 
 export interface DeconstructedMessage {
@@ -126,7 +128,23 @@ function parseXmlChildTags(innerText: string): Record<string, unknown> | null {
   return result
 }
 
-function parseToolArguments(innerText: string): unknown {
+function toToolCallInput(val: unknown): ToolCallInput {
+  if (
+    val === null ||
+    typeof val === 'string' ||
+    typeof val === 'number' ||
+    typeof val === 'boolean' ||
+    Array.isArray(val)
+  ) {
+    return val
+  }
+  if (typeof val === 'object') {
+    return val as Record<string, unknown>
+  }
+  return String(val)
+}
+
+function parseToolArguments(innerText: string): ToolCallInput {
   const trimmed = innerText.trim()
   if (!trimmed) return {}
 
@@ -288,7 +306,7 @@ export function extractXmlToolCalls(text: string): [string, DeconstructedToolCal
 
     if (!toolName) toolName = 'tool'
     const toolInput = parseToolArguments(inner)
-    toolCalls.push({ name: toolName, input: toolInput as any })
+    toolCalls.push({ name: toolName, input: toolInput })
     return ''
   })
 
@@ -315,7 +333,7 @@ export function extractXmlToolCalls(text: string): [string, DeconstructedToolCal
       const name = String(parsed.name)
       delete parsed.name
       const inp = parsed.arguments ?? parsed.input ?? parsed
-      toolCalls.push({ name, input: inp as any })
+      toolCalls.push({ name, input: toToolCallInput(inp) })
       return ''
     }
     return ''

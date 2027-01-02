@@ -131,6 +131,8 @@ def test_api_system_version_endpoint(client):
     res = client.get("/api/system/version")
     assert res.status_code == 200
     data = res.json()
+    assert client.app.version == data["version"]
+    assert client.app.version != "0.1.0"
     assert set(data.keys()) == {"version", "commit", "commit_short", "build_time", "is_release"}
     assert isinstance(data["version"], str)
     assert isinstance(data["commit"], str)

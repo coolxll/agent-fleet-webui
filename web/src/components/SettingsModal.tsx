@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   api,
+  getErrorMessage,
   type Overview,
   type Runtime,
+  type ScheduleConfig,
+  type SchedulePatch,
   type SystemVersion,
   getApiToken,
   setApiToken,
@@ -26,7 +29,7 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
   const [activeTab, setActiveTab] = useState<TabKey>('inventory')
   const [runtimes, setRuntimes] = useState<Runtime[]>([])
   const [overview, setOverview] = useState<Overview | null>(null)
-  const [schedule, setSchedule] = useState<any>(null)
+  const [schedule, setSchedule] = useState<ScheduleConfig | null>(null)
   const [exporting, setExporting] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -64,8 +67,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
   const loadData = useCallback(async () => {
     try {
       const [rRes, ovRes, schRes, verRes, notifRes] = await Promise.all([
-        api.runtimes(false, true).catch((e: any) => {
-          const errMsg = String(e.message || e)
+        api.runtimes(false, true).catch((e: unknown) => {
+          const errMsg = getErrorMessage(e)
           if (errMsg.includes('401') || errMsg.toLowerCase().includes('unauthorized')) {
             setAuthRequired(true)
           }
@@ -89,8 +92,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
       }
       setAuthRequired(false)
       setError(null)
-    } catch (e: any) {
-      const errMsg = String(e.message || e)
+    } catch (e: unknown) {
+      const errMsg = getErrorMessage(e)
       if (errMsg.includes('401') || errMsg.toLowerCase().includes('unauthorized')) {
         setAuthRequired(true)
       }
@@ -115,8 +118,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
         prev.map((r) => (r.id === rt.id ? { ...r, enabled: !rt.enabled } : r))
       )
       onDataChanged?.()
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
@@ -126,18 +129,18 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
       await api.deleteRuntime(rt.id)
       setRuntimes((prev) => prev.filter((r) => r.id !== rt.id))
       onDataChanged?.()
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
-  const handleSaveSchedule = async (patch: any) => {
+  const handleSaveSchedule = async (patch: SchedulePatch) => {
     try {
       const data = await api.updateSchedule(patch)
       setSchedule(data)
       setMsg(t('schedule.title') + ': ' + t('common.completed'))
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     }
   }
 
@@ -159,8 +162,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
           installations: data.counts?.installations ?? 0
         })
       )
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     } finally {
       setExporting(false)
     }
@@ -189,8 +192,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
           text: t('auth.invalid') + (res.message ? ` (${res.message})` : '')
         })
       }
-    } catch (err: any) {
-      setTokenStatusMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setTokenStatusMsg({ type: 'err', text: getErrorMessage(err) })
     }
   }
 
@@ -216,8 +219,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
           text: t('auth.invalid') + (res.message ? ` (${res.message})` : '')
         })
       }
-    } catch (err: any) {
-      setTokenStatusMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setTokenStatusMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setTokenTesting(false)
     }
@@ -262,8 +265,8 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
       setWebhookSecret(res.has_secret ? '******' : '')
       setWebhookBaseUrl(res.base_url || 'http://localhost:8000')
       setWebhookStatusMsg({ type: 'ok', text: t('notifications.saved') })
-    } catch (err: any) {
-      setWebhookStatusMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setWebhookStatusMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setWebhookSaving(false)
     }
@@ -282,10 +285,10 @@ export default function SettingsModal({ isOpen, onClose, onDataChanged }: Props)
         type: 'ok',
         text: res.message || t('notifications.testSuccess'),
       })
-    } catch (err: any) {
+    } catch (err: unknown) {
       setWebhookStatusMsg({
         type: 'err',
-        text: String(err.message || err),
+        text: getErrorMessage(err),
       })
     } finally {
       setWebhookTesting(false)

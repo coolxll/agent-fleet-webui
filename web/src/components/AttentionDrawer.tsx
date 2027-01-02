@@ -1,17 +1,17 @@
 import { useState } from 'react'
 import { AttentionItem, AttentionSummary } from '../api'
-import { useI18n } from '../i18n'
+import { useI18n, type TranslationFn } from '../i18n'
 
 type Props = {
   isOpen: boolean
   onClose: () => void
-  onNavigate: (view: 'machines' | 'tasks', payload?: any) => void
+  onNavigate: (view: 'machines' | 'tasks', payload?: Record<string, unknown>) => void
   summary: AttentionSummary | null
   loading: boolean
   onRefresh: () => void
 }
 
-function formatAgo(isoString: string | null, t: any): string {
+function formatAgo(isoString: string | null, t: TranslationFn): string {
   if (!isoString) return ''
   const d = new Date(isoString)
   if (isNaN(d.getTime())) return ''

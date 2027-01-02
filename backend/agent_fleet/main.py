@@ -24,6 +24,7 @@ from agent_fleet.services import sqlite_inventory
 from agent_fleet.services.scheduler import get_schedule
 from agent_fleet.services import task_service, magpie_quota, scan_service
 from agent_fleet.settings import ROOT, get_settings
+from agent_fleet.version import get_version_info
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("agent_fleet")
@@ -80,18 +81,18 @@ async def lifespan(app: FastAPI):
 def create_app(web_dist: Path | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     dist_dir = WEB_DIST if web_dist is None else web_dist
-    application = FastAPI(title="Agent Fleet Explorer", version="0.1.0", lifespan=lifespan)
+    settings = get_settings()
+    application = FastAPI(
+        title="Agent Fleet Explorer",
+        version=get_version_info()["version"],
+        lifespan=lifespan,
+    )
 
     application.add_middleware(APIAuthMiddleware)
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:4173",
-            "http://localhost:8000",
-        ],
+        allow_origins=list(settings.cors_origins),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

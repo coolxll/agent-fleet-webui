@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
-import { api, type InstallationDiff, type DiffChange } from '../api'
+import {
+  api,
+  getErrorMessage,
+  type AgentViewResponse,
+  type DiffChange,
+  type InstallationDiff,
+  type InstallationDiffSide,
+} from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
 import InstallationDrawer from '../components/InstallationDrawer'
 import UpgradeModal, { UpgradeIcon, UpgradeTarget } from '../components/UpgradeModal'
@@ -40,7 +47,7 @@ export default function AgentsView({
   const [agentSummaries, setAgentSummaries] = useState<
     Record<string, { count: number; behind: number; variants: number }>
   >({})
-  const [data, setData] = useState<any>(null)
+  const [data, setData] = useState<AgentViewResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [upgradeTarget, setUpgradeTarget] = useState<UpgradeTarget | null>(null)
@@ -142,9 +149,9 @@ export default function AgentsView({
           }
         }))
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
         if (!alive) return
-        setError(String(e.message || e))
+        setError(getErrorMessage(e))
         setLoading(false)
       })
 
@@ -197,10 +204,10 @@ export default function AgentsView({
     const baselineGroup = data.config_groups[targetBaselineIdx] || data.config_groups[0]
     const baselineMachines = baselineGroup.machines
     // find one installation id from baseline and one from this variant
-    const instA = data.installations.find((i: any) =>
+    const instA = data.installations.find((i) =>
       baselineMachines.includes(`${i.host}/${i.runtime_key}`)
     )
-    const instB = data.installations.find((i: any) =>
+    const instB = data.installations.find((i) =>
       groupMachines.includes(`${i.host}/${i.runtime_key}`)
     )
     if (instA && instB) {
@@ -315,7 +322,7 @@ export default function AgentsView({
                   <div className="value" style={{ color: 'var(--ok)', fontSize: 20 }}>
                     {v?.up_to_date || 0}
                   </div>
-                  {v?.behind > 0 && (
+                  {(v?.behind ?? 0) > 0 && (
                     <button
                       className="btn small"
                       onClick={() => triggerAgentUpgradeAll(data.agent)}
@@ -333,8 +340,8 @@ export default function AgentsView({
                       <span>⚡</span>
                       <span>
                         {language === 'zh'
-                          ? `一键更新全机队 (${v.behind})`
-                          : `Upgrade All (${v.behind})`}
+                          ? `一键更新全机队 (${v?.behind ?? 0})`
+                          : `Upgrade All (${v?.behind ?? 0})`}
                       </span>
                     </button>
                   )}
@@ -386,7 +393,7 @@ export default function AgentsView({
                   </div>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-                    {data.config_groups.map((g: any, idx: number) => {
+                    {data.config_groups.map((g, idx: number) => {
                       const isBaseline = idx === customBaselineIdx
                       const parts = g.signature.split(' / ')
                       return (
@@ -472,13 +479,13 @@ export default function AgentsView({
                       </span>
                     </button>
                   )}
-                  {v?.behind > 1 && selectedInsts.length === 0 && (
+                  {(v?.behind ?? 0) > 1 && selectedInsts.length === 0 && (
                     <button
                       className="btn small"
                       onClick={() => {
                         const behindIds = data.installations
-                          .filter((i: any) => i.version_state === 'behind')
-                          .map((i: any) => i.id)
+                          .filter((i) => i.version_state === 'behind')
+                          .map((i) => i.id)
                         triggerBatchUpgrade(behindIds)
                       }}
                       style={{
@@ -494,8 +501,8 @@ export default function AgentsView({
                       <span>⚡</span>
                       <span>
                         {language === 'zh'
-                          ? `批量更新落后项 (${v.behind})`
-                          : `Upgrade All Behind (${v.behind})`}
+                          ? `批量更新落后项 (${v?.behind ?? 0})`
+                          : `Upgrade All Behind (${v?.behind ?? 0})`}
                       </span>
                     </button>
                   )}
@@ -523,12 +530,12 @@ export default function AgentsView({
                   <tbody>
                     {data.installations
                       .slice()
-                      .sort((a: any, b: any) =>
+                      .sort((a, b) =>
                         (a.host + a.runtime_key).localeCompare(b.host + b.runtime_key)
                       )
-                      .map((i: any) => {
+                      .map((i) => {
                         const isChecked = selectedInsts.includes(i.id)
-                        const cs = i.config_summary || {}
+                        const cs = i.config_summary || { model: null, provider: null, base_url: null }
                         const isBehind = i.version_state === 'behind'
 
                         return (
@@ -770,7 +777,7 @@ function InlineDiffTable({ diff }: { diff: InstallationDiff }) {
     )
   }
 
-  const label = (side: any) =>
+  const label = (side: InstallationDiffSide) =>
     side.runtime
       ? side.runtime.host +
         (side.runtime.key && side.runtime.key !== 'native' ? ` [${side.runtime.key}]` : '')

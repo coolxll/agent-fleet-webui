@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { api, type OperationLog, type OperationStatus } from '../api'
-import { useI18n } from '../i18n'
+import { useI18n, type TranslationFn, type TranslationKey } from '../i18n'
 
 export type OperationsDrawerProps = {
   isOpen?: boolean
@@ -15,7 +15,7 @@ export function openOperationsDrawer(detail?: { target_type?: string; target_id?
   window.dispatchEvent(new CustomEvent('open-operations-drawer', { detail }))
 }
 
-function formatAgo(isoString: string | null, t: any): string {
+function formatAgo(isoString: string | null, t: TranslationFn): string {
   if (!isoString) return ''
   const d = new Date(isoString)
   if (isNaN(d.getTime())) return ''
@@ -200,7 +200,7 @@ export default function OperationsDrawer({
   }
 
   const getOperationTypeLabel = (opType: string) => {
-    const key = `operations.opType.${opType}` as any
+    const key = `operations.opType.${opType}` as TranslationKey
     const translated = t(key)
     return translated !== key ? translated : opType
   }
@@ -333,7 +333,7 @@ export default function OperationsDrawer({
                           gap: 6,
                         }}
                       >
-                        <span>{t(`operations.filter.${st}` as any)}</span>
+                        <span>{t(`operations.filter.${st}` as TranslationKey)}</span>
                         <span
                           style={{
                             fontSize: 11,
