@@ -1313,7 +1313,7 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
             "Examples:\n"
             "  agent-fleet usage --days 7 --json\n"
             "  agent-fleet usage --sync --days 7 --json\n"
-            "  agent-fleet usage --host corp172-dev --days 30 --json"
+            "  agent-fleet usage --host dev-box --days 30 --json"
         ),
     )
     us.add_argument("--days", type=int, default=7, help="Lookback window in days (default: 7; 0 = all-time)")
@@ -1381,7 +1381,7 @@ def _build_parser(*, json_mode: bool) -> AgentFleetArgumentParser:
         epilog=(
             "Examples:\n"
             "  agent-fleet tasks deliver --repo /path/to/repo --branch feat/x --expected-sha <40-hex> --mode local-ff --dry-run --json\n"
-            "  agent-fleet tasks deliver --task-id <id> --remote-host corp172-dev --remote-repo /workspace/repo --branch feat/x --expected-sha <40-hex> --mode local-ff --json\n"
+            "  agent-fleet tasks deliver --task-id <id> --remote-host dev-box --remote-repo /workspace/repo --branch feat/x --expected-sha <40-hex> --mode local-ff --json\n"
             "  agent-fleet tasks deliver --task-id <id> --repo /path/to/repo --pr 42 --expected-sha <40-hex> --mode pr-squash --delete-branch --json"
         ),
     )

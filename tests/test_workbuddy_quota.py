@@ -322,15 +322,15 @@ def test_expired_packages_and_empty_balances_do_not_set_next_expiry(monkeypatch)
     def handler(request):
         return httpx.Response(200, json={'Response': {'Data': {'Accounts': [
             {'CapacitySize': 100, 'CapacityRemain': 100, 'CycleEndTime': '2020-01-01 00:00:00'},
-            {'CapacitySize': 100, 'CapacityRemain': 0, 'CycleEndTime': '2027-01-01 00:00:00'},
-            {'CapacitySize': 100, 'CapacityRemain': 80, 'CycleEndTime': '2027-02-01 00:00:00'},
+            {'CapacitySize': 100, 'CapacityRemain': 0, 'CycleEndTime': '2099-01-01 00:00:00'},
+            {'CapacitySize': 100, 'CapacityRemain': 80, 'CycleEndTime': '2099-02-01 00:00:00'},
         ]}}})
     original = httpx.AsyncClient
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(handler), **kw))
     bucket = asyncio.run(wb.fetch('test-token'))['quota']['accounts'][0]['groups'][0]['buckets'][0]
     assert bucket['total'] == 200
     assert bucket['remaining'] == 80
-    assert bucket['reset_at'] == '2027-01-31T16:00:00Z'
+    assert bucket['reset_at'] == '2099-01-31T16:00:00Z'
 
 
 def test_partial_pagination_failure_does_not_save_incomplete_quota(monkeypatch):

@@ -9,6 +9,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
 
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://localhost:8000",
+)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -22,6 +29,24 @@ class Settings(BaseSettings):
     # Server & Network
     host: str = "127.0.0.1"
     port: int = 8000
+    cors_origins: list[str] | str = list(DEFAULT_CORS_ORIGINS)
+
+    @field_validator("cors_origins")
+    @classmethod
+    def parse_cors_origins(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return []
+            if v.startswith("[") and v.endswith("]"):
+                import json
+                try:
+                    loaded = json.loads(v)
+                    return [str(o).strip() for o in loaded if str(o).strip()]
+                except Exception:
+                    pass
+            return [o.strip() for o in v.split(",") if o.strip()]
+        return [str(o).strip() for o in v if str(o).strip()]
 
     # Storage
     data_dir: Path = ROOT / "data"
