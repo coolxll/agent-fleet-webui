@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, getErrorMessage, type AttentionSummary } from './api'
+import { usePolling } from './hooks/usePolling'
 import MachinesView from './views/MachinesView'
 import AgentsView from './views/AgentsView'
 import Matrix from './views/Matrix'
@@ -63,10 +64,10 @@ function AppShell({
   }, [])
 
   useEffect(() => {
-    loadAttention()
-    const timer = setInterval(loadAttention, 30000)
-    return () => clearInterval(timer)
+    void loadAttention()
   }, [loadAttention, refreshSignal])
+
+  usePolling(loadAttention, 30000, { refreshOnVisible: true })
 
   const handleAttentionNavigate = (view: 'machines' | 'tasks') => {
     handleTabSwitch(view)
@@ -78,39 +79,43 @@ function AppShell({
   }
 
   // Poll an in-flight scan
+  const activeRunIdRef = useRef<string | null>(runId)
+  activeRunIdRef.current = runId
+
   useEffect(() => {
     if (!runId) {
       setProgress(null)
-      return
     }
-    let alive = true
-    const poll = async () => {
-      try {
-        const run = await api.scan(runId)
-        if (!alive) return
-        setProgress({
-          done: run.live.done ?? run.succeeded + run.failed,
-          total: run.total,
-          ok: run.live.ok ?? run.succeeded,
-          failed: run.live.failed ?? run.failed
-        })
-        if (run.status !== 'running') {
-          setRunId(null)
-          setProgress(null)
-          triggerRefresh()
-          setToast(t('toast.scanFinished', { ok: run.succeeded, failed: run.failed }))
-        }
-      } catch {
-        /* keep trying */
+  }, [runId])
+
+  const pollScan = useCallback(async () => {
+    const currentRunId = activeRunIdRef.current
+    if (!currentRunId) return
+    try {
+      const run = await api.scan(currentRunId)
+      if (activeRunIdRef.current !== currentRunId) return
+      setProgress({
+        done: run.live.done ?? run.succeeded + run.failed,
+        total: run.total,
+        ok: run.live.ok ?? run.succeeded,
+        failed: run.live.failed ?? run.failed
+      })
+      if (run.status !== 'running') {
+        setRunId(null)
+        setProgress(null)
+        triggerRefresh()
+        setToast(t('toast.scanFinished', { ok: run.succeeded, failed: run.failed }))
       }
+    } catch {
+      /* keep trying */
     }
-    poll()
-    const tInterval = setInterval(poll, 1500)
-    return () => {
-      alive = false
-      clearInterval(tInterval)
-    }
-  }, [runId, t, triggerRefresh, setToast])
+  }, [t, triggerRefresh, setToast])
+
+  usePolling(pollScan, 1500, {
+    enabled: Boolean(runId),
+    immediate: true,
+    pauseWhenHidden: false,
+  })
 
   const scanAll = useCallback(async () => {
     setBusy(true)

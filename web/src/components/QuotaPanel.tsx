@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { ImportedQuotaAccount, QuotaSnapshot } from '../api'
 import AgentIcon from './AgentIcon'
 import { useI18n } from '../i18n'
+import { usePolling } from '../hooks/usePolling'
 
 export type { QuotaSnapshot } from '../api'
 
@@ -70,10 +71,7 @@ export function QuotaCard({
   const [now, setNow] = useState(() => Date.now())
   const [showDetails, setShowDetails] = useState(false)
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(timer)
-  }, [])
+  usePolling(() => setNow(Date.now()), 30000, { refreshOnVisible: true })
 
   const windowLabel = (window: string) => {
     switch (window) {
@@ -336,10 +334,7 @@ export default function QuotaPanel({
   const duration = useDuration()
   const [now, setNow] = useState(() => Date.now())
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(timer)
-  }, [])
+  usePolling(() => setNow(Date.now()), 30000, { refreshOnVisible: true })
 
   const usable = (sources || []).filter(
     (s) => s.quota && Array.isArray(s.quota.accounts) && s.quota.accounts.length > 0
