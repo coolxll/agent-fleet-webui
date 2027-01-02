@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type Overview } from '../api'
+import { api, getErrorMessage, type HostSummary, type Overview } from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
-import { useI18n } from '../i18n'
+import { useI18n, type TranslationFn } from '../i18n'
 
 type RuntimeRow = {
   id: string
@@ -18,7 +18,7 @@ type RuntimeRow = {
   agents_installed: number
 }
 
-function ago(iso: string | null, t: any): string {
+function ago(iso: string | null, t: TranslationFn): string {
   if (!iso) return t('common.never')
   const then = new Date(iso).getTime()
   const secs = Math.max(0, Math.floor((Date.now() - then) / 1000))
@@ -49,8 +49,8 @@ export default function Overview({
         setData(ov)
         setRuntimes(rts.runtimes)
         setError(null)
-      } catch (e: any) {
-        if (alive) setError(String(e.message || e))
+      } catch (e: unknown) {
+        if (alive) setError(getErrorMessage(e))
       }
     }
     load()
@@ -61,7 +61,7 @@ export default function Overview({
     }
   }, [])
 
-  const [hosts, setHosts] = useState<any[]>([])
+  const [hosts, setHosts] = useState<HostSummary[]>([])
   const [showDisabled, setShowDisabled] = useState(false)
 
   useEffect(() => {
@@ -71,7 +71,7 @@ export default function Overview({
       .catch(() => undefined)
   }, [showDisabled])
 
-  const toggleHost = useCallback(async (host: any) => {
+  const toggleHost = useCallback(async (host: HostSummary) => {
     setHosts((prev) => prev.map((h) => (h.id === host.id ? { ...h, enabled: !host.enabled } : h)))
     try {
       await api.setHostEnabled(host.id, !host.enabled)
@@ -91,8 +91,8 @@ export default function Overview({
         await api.deleteRuntime(r.id)
         const fresh = await api.runtimes()
         setRuntimes(fresh.runtimes)
-      } catch (e: any) {
-        setError(String(e.message || e))
+      } catch (e: unknown) {
+        setError(getErrorMessage(e))
       }
     },
     [t]

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type AttentionSummary } from './api'
+import { api, getErrorMessage, type AttentionSummary } from './api'
 import MachinesView from './views/MachinesView'
 import AgentsView from './views/AgentsView'
 import Matrix from './views/Matrix'
@@ -118,8 +118,8 @@ function AppShell({
       const res = await api.startScan(null)
       setRunId(res.run_id)
       setToast(t('toast.scanningCount', { count: res.total }))
-    } catch (e: any) {
-      setToast(String(e.message || e))
+    } catch (e: unknown) {
+      setToast(getErrorMessage(e))
     } finally {
       setBusy(false)
     }

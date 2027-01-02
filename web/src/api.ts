@@ -1,3 +1,12 @@
+export function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message || String(err)
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = (err as { message?: unknown }).message
+    if (typeof msg === 'string' && msg) return msg
+  }
+  return String(err)
+}
+
 export type Runtime = {
   id: string
   host_id: string
@@ -23,6 +32,7 @@ export type Runtime = {
   agents_installed: number
   agents?: string[]
   agent_details?: {
+    id?: string
     agent: string
     version: string | null
     channel?: string | null
@@ -51,7 +61,7 @@ export interface OperationLog {
   started_at: string
   finished_at: string | null
   error: string | null
-  details: Record<string, any>
+  details: Record<string, unknown>
 }
 
 export interface OperationsResponse {
@@ -75,7 +85,7 @@ export interface AttentionItem {
   first_detected_at: string | null
   last_updated_at: string | null
   action_view: AttentionActionView
-  action_payload: Record<string, any>
+  action_payload: Record<string, unknown>
 }
 
 export interface AttentionSummary {
@@ -224,6 +234,27 @@ export type QuotaSummary = {
   min_remaining_fraction?: number | null
 }
 
+export type McpServerConfig = {
+  name: string
+  transport?: string | null
+  url?: string | null
+  command?: string | null
+  env_keys?: string[] | null
+  [key: string]: unknown
+}
+
+export type AgentSkillConfig = {
+  name: string
+  path?: string | null
+  [key: string]: unknown
+}
+
+export type ConfigScope = {
+  scope: string
+  path: string
+  status: string
+}
+
 export type AgentConfig = {
   id: string
   resolution: string
@@ -232,12 +263,12 @@ export type AgentConfig = {
   provider: string | null
   base_url: string | null
   base_url_masked: boolean
-  mcp_servers: any[] | null
-  skills: any[] | null
-  settings: any | null
+  mcp_servers: McpServerConfig[] | null
+  skills: AgentSkillConfig[] | null
+  settings: Record<string, unknown> | null
   quota?: QuotaSnapshot | null
   unsupported_fields: string[] | null
-  sanitized: any | null
+  sanitized: Record<string, unknown> | null
   warnings: string[] | null
   collected_at: string | null
 }
@@ -346,10 +377,169 @@ export type ScanRun = {
   finished_at: string | null
   total: number
   succeeded: number
+  ok?: number
   failed: number
   concurrency: number
   live: { done: number; ok: number; failed: number; status: string | null }
   tasks: ScanTask[]
+}
+
+export type ScanRunSummary = {
+  id: string
+  status: string
+  triggered_by?: string
+  started?: string | null
+  started_at?: string | null
+  finished?: string | null
+  finished_at?: string | null
+  total: number
+  succeeded: number
+  ok?: number
+  failed: number
+  concurrency?: number
+  live?: { done: number; ok: number; failed: number; status: string | null }
+}
+
+export type SnapshotSummary = {
+  id: string
+  runtime_id: string
+  created_at: string | null
+  agents_found: number
+}
+
+export type HostSummary = {
+  id: string
+  name: string
+  hostname: string | null
+  source: string
+  group: string | null
+  enabled: boolean
+  tags: Record<string, unknown> | string[] | null
+  runtimes?: Runtime[]
+}
+
+export type MachineInstallation = {
+  id: string
+  agent: string
+  status: string
+  detected: boolean
+  version: string | null
+  channel?: string | null
+  version_state?: string
+  latest_available?: string | null
+  package?: string | null
+  source?: string | null
+  release_url?: string | null
+  exec_path: string | null
+  install_method: string | null
+  config_dir: string | null
+  config_status: string
+  error: string | null
+  config_summary: {
+    model: string | null
+    provider: string | null
+    base_url: string | null
+    parse_status: string | null
+    resolution: string | null
+    channel?: string | null
+  } | null
+}
+
+export type MachineRuntime = {
+  id: string
+  key: string
+  kind: string
+  os_name: string | null
+  collect_user?: string | null
+  reachable: boolean | null
+  stale: boolean | null
+  agents_installed: number
+  last_error: string | null
+  installations: MachineInstallation[]
+}
+
+export type MachineDetail = {
+  id: string
+  name: string
+  hostname: string | null
+  enabled: boolean
+  agents_detected: number
+  runtimes: MachineRuntime[]
+}
+
+export type AgentViewInstallation = {
+  id: string
+  runtime_id?: string
+  host: string
+  runtime_key: string
+  kind: string
+  os_name?: string | null
+  arch?: string | null
+  ssh_target?: string | null
+  collect_user: string | null
+  status: string
+  detected: boolean
+  version: string | null
+  install_method: string | null
+  config_status: string
+  config_summary: {
+    model: string | null
+    provider: string | null
+    base_url: string | null
+    parse_status: string | null
+    resolution: string | null
+    channel?: string | null
+  } | null
+  channel?: string | null
+  version_state: string
+  latest_available?: string | null
+  package?: string | null
+  source?: string | null
+}
+
+export type AgentViewResponse = {
+  agent: string
+  name: string
+  release_url?: string | null
+  detected_count: number
+  consistent_configs: boolean
+  config_groups: { signature: string; machines: string[]; count: number }[]
+  installations: AgentViewInstallation[]
+  version: {
+    package: string | null
+    latest_available: string | null
+    source: string
+    release_url?: string | null
+    latest_installed: string | null
+    distinct_versions: string[]
+    up_to_date: number
+    behind: number
+    unknown_source: boolean
+    error?: string
+  }
+}
+
+export type ScheduleConfig = {
+  enabled: boolean
+  interval_seconds: number
+  running?: boolean
+  next_run_at?: string | null
+  last_run_at?: string | null
+  [key: string]: unknown
+}
+
+export type SchedulePatch = {
+  enabled?: boolean
+  interval_seconds?: number
+}
+
+export type FleetExportData = {
+  counts?: {
+    hosts?: number
+    runtimes?: number
+    installations?: number
+  }
+  [key: string]: unknown
 }
 
 export const TOKEN_STORAGE_KEY = 'agent_fleet_api_token'
@@ -420,7 +610,7 @@ export async function authFetch(
         new CustomEvent(AUTH_REQUIRED_EVENT, {
           detail: {
             status: 401,
-            url: typeof input === 'string' ? input : (input as any)?.url || String(input),
+            url: typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url,
             message: 'Unauthorized: invalid or missing API secret',
           },
         })
@@ -493,11 +683,11 @@ export async function verifyApiToken(tokenToTest?: string): Promise<TokenCheckRe
         }
       }
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       valid: false,
       authRequired: true,
-      message: err.message || 'Connection failed',
+      message: getErrorMessage(err) || 'Connection failed',
     }
   }
 
@@ -539,22 +729,36 @@ async function del<T>(path: string): Promise<T> {
   return (await res.json()) as T
 }
 
-export type DiffChange = { path: string; kind: string; a: any; b: any }
+export type DiffChange = { path: string; kind: string; a: unknown; b: unknown }
+
+export type InstallationDiffSide = {
+  id: string
+  agent: string
+  runtime_id: string
+  runtime?: RuntimeRef | null
+}
 
 export type InstallationDiff = {
   kind: string
   same_agent: boolean
   identical: boolean
-  a: { id: string; agent: string; runtime_id: string; runtime?: any }
-  b: { id: string; agent: string; runtime_id: string; runtime?: any }
+  a: InstallationDiffSide
+  b: InstallationDiffSide
   changes: DiffChange[]
+}
+
+export type SnapshotDiffSide = {
+  id: string
+  runtime_id: string
+  runtime?: RuntimeRef | null
+  created_at?: string | null
 }
 
 export type SnapshotDiff = {
   kind: string
   identical: boolean
-  a: { id: string; runtime_id: string; runtime?: any; created_at?: string | null }
-  b: { id: string; runtime_id: string; runtime?: any; created_at?: string | null }
+  a: SnapshotDiffSide
+  b: SnapshotDiffSide
   per_agent: Record<string, DiffChange[]>
   changes: DiffChange[]
 }
@@ -760,75 +964,21 @@ export const api = {
   },
   syncUsage: (payload?: { days?: number; runtime_ids?: string[]; include_disabled?: boolean }) =>
     post<UsageSyncResponse>('/usage/sync', payload || {}),
-  scans: () => get<{ runs: any[] }>('/scans'),
+  scans: () => get<{ runs: ScanRunSummary[] }>('/scans'),
   snapshots: (runtimeId?: string, limit = 100) => {
     const q = new URLSearchParams()
     if (runtimeId) q.set('runtime_id', runtimeId)
     q.set('limit', String(limit))
-    return get<{
-      snapshots: {
-        id: string
-        runtime_id: string
-        created_at: string | null
-        agents_found: number
-      }[]
-    }>('/snapshots?' + q.toString())
+    return get<{ snapshots: SnapshotSummary[] }>('/snapshots?' + q.toString())
   },
   compare: (agentId: string) => get<{ agent: string; candidates: CompareCandidate[] }>('/compare/' + agentId),
-  agentView: (agentId: string) =>
-    get<{
-      agent: string
-      name: string
-      detected_count: number
-      consistent_configs: boolean
-      config_groups: { signature: string; machines: string[]; count: number }[]
-      installations: {
-        id: string
-        host: string
-        runtime_key: string
-        kind: string
-        os_name?: string | null
-        arch?: string | null
-        ssh_target?: string | null
-        collect_user: string | null
-        status: string
-        detected: boolean
-        version: string | null
-        install_method: string | null
-        config_status: string
-        config_summary: {
-          model: string | null
-          provider: string | null
-          base_url: string | null
-          parse_status: string | null
-          resolution: string | null
-          channel?: string | null
-        } | null
-        channel?: string | null
-        version_state: string
-        latest_available?: string | null
-        package?: string | null
-        source?: string | null
-      }[]
-      version: {
-        package: string | null
-        latest_available: string | null
-        source: string
-        release_url?: string | null
-        latest_installed: string | null
-        distinct_versions: string[]
-        up_to_date: number
-        behind: number
-        unknown_source: boolean
-        error?: string
-      }
-    }>('/agent-view/' + agentId),
+  agentView: (agentId: string) => get<AgentViewResponse>('/agent-view/' + agentId),
   diffInstallations: (a: string, b: string) =>
     get<InstallationDiff>('/diff/installations?a=' + a + '&b=' + b),
   diffSnapshots: (a: string, b: string) =>
     get<SnapshotDiff>('/diff/snapshots?a=' + a + '&b=' + b),
   scan: (id: string) => get<ScanRun>('/scan/' + id),
-  activeScans: () => get<{ runs: any[] }>('/scan/active'),
+  activeScans: () => get<{ runs: ScanRunSummary[] }>('/scan/active'),
   startScan: (runtimeIds: string[] | null) =>
     post<{ run_id: string; total: number }>('/scan', {
       runtime_ids: runtimeIds ?? [],
@@ -836,62 +986,10 @@ export const api = {
     }),
   setRuntimeEnabled: (id: string, enabled: boolean) =>
     post<{ ok: boolean }>('/runtimes/' + id + '/enabled', { enabled }),
-  machine: (hostId: string) =>
-    get<{
-      id: string
-      name: string
-      hostname: string | null
-      enabled: boolean
-      agents_detected: number
-      runtimes: {
-        id: string
-        key: string
-        kind: string
-        os_name: string | null
-        reachable: boolean | null
-        stale: boolean | null
-        agents_installed: number
-        last_error: string | null
-        installations: {
-          id: string
-          agent: string
-          status: string
-          detected: boolean
-          version: string | null
-          channel?: string | null
-          version_state?: string
-          latest_available?: string | null
-          package?: string | null
-          source?: string | null
-          release_url?: string | null
-          exec_path: string | null
-          install_method: string | null
-          config_dir: string | null
-          config_status: string
-          error: string | null
-          config_summary: {
-            model: string | null
-            provider: string | null
-            base_url: string | null
-            parse_status: string | null
-            resolution: string | null
-            channel?: string | null
-          } | null
-        }[]
-      }[]
-    }>('/machines/' + hostId),
+  machine: (hostId: string) => get<MachineDetail>('/machines/' + hostId),
   hosts: (includeDisabled = false) =>
     get<{
-      hosts: {
-        id: string
-        name: string
-        hostname: string | null
-        source: string
-        group: string | null
-        enabled: boolean
-        tags: any
-        runtimes?: Runtime[]
-      }[]
+      hosts: HostSummary[]
       include_disabled: boolean
     }>('/hosts?include_disabled=' + (includeDisabled ? 'true' : 'false')),
   updates: () =>
@@ -962,9 +1060,9 @@ export const api = {
     post<{ ok: boolean; session_id: string; is_pinned: boolean }>('/sessions/' + sessionId + '/pin'),
   getSessionResumeCommand: (sessionId: string) =>
     get<{ session_id: string; resume_command: string }>('/sessions/' + sessionId + '/resume-command'),
-  getSchedule: () => get<any>('/schedule'),
-  updateSchedule: (patch: any) => post<any>('/schedule', patch, 'PUT'),
-  exportData: () => get<any>('/export'),
+  getSchedule: () => get<ScheduleConfig>('/schedule'),
+  updateSchedule: (patch: SchedulePatch) => post<ScheduleConfig>('/schedule', patch, 'PUT'),
+  exportData: () => get<FleetExportData>('/export'),
   getControllerSSHKey: () =>
     get<{ found: boolean; public_key?: string }>('/inventory/controller-ssh-key'),
   verifyToken: (token?: string) => verifyApiToken(token),
@@ -1025,11 +1123,20 @@ export type SessionsResponse = {
   }
 }
 
+export type ToolCall = {
+  id?: string
+  name?: string
+  input?: unknown
+  arguments?: unknown
+  result?: unknown
+  output?: unknown
+}
+
 export type ConversationTurn = {
   role: 'user' | 'assistant' | 'tool'
   content: string
   thinking?: string | null
-  tool_calls?: Array<{ id?: string; name?: string; input?: any }> | null
+  tool_calls?: ToolCall[] | null
   timestamp?: string | null
 }
 
@@ -1115,18 +1222,19 @@ export type InventoryValidateResponse = {
   summary: {
     type?: string
     host_count?: number
+    hosts_count?: number
     hosts?: string[]
     wsl_count?: number
     kinds?: Record<string, number>
-    [key: string]: any
+    [key: string]: unknown
   }
 }
 
 export type InventorySaveResponse = {
   ok: boolean
   path: string
-  summary?: any
-  sync_result?: any
+  summary?: Record<string, unknown>
+  sync_result?: Record<string, unknown>
 }
 
 export async function getInventoryRaw(): Promise<InventoryRawResponse> {
@@ -1213,7 +1321,7 @@ export type InventoryHost = {
   description?: string
   inventory_source?: string
   group?: string
-  tags?: Record<string, any>
+  tags?: Record<string, unknown>
   ssh_host?: string
   ssh_port?: number
   ssh_user?: string
@@ -1234,7 +1342,7 @@ export type InventoryHostPayload = {
   hostname?: string
   description?: string
   group?: string
-  tags?: Record<string, any>
+  tags?: Record<string, unknown>
   ssh_host?: string
   ssh_port?: number
   ssh_user?: string
@@ -1253,6 +1361,8 @@ export type SSHTestResult = {
   latency_ms?: number
   banner?: string
   error?: string
+  suggestion?: string
+  uname?: string
 }
 
 export async function listInventoryHosts(): Promise<InventoryHost[]> {

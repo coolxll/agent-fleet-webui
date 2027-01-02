@@ -31,14 +31,14 @@ export type TaskRecoveryInfo = {
   reason_message: string
   native_session_id: string | null
   session_id: string | null
-  herdr_pane: Record<string, any> | null
-  paseo_location: Record<string, any> | null
+  herdr_pane: Record<string, unknown> | null
+  paseo_location: Record<string, unknown> | null
   session_locator: {
     native_session_id: string | null
     has_native_session: boolean
     session_id: string | null
-    herdr_pane: Record<string, any> | null
-    paseo_location: Record<string, any> | null
+    herdr_pane: Record<string, unknown> | null
+    paseo_location: Record<string, unknown> | null
   }
   safety_check: {
     is_active: boolean
@@ -46,7 +46,9 @@ export type TaskRecoveryInfo = {
     active_task_id: string | null
     active_stage_id: string | null
     message: string
+    remote_state_unknown?: boolean
   }
+  remote_state_unknown?: boolean
   is_process_active: boolean
   safe_to_retry: boolean
   can_resume: boolean
@@ -141,7 +143,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
     body: body === undefined ? undefined : JSON.stringify(body)
   })
   const text = await response.text()
-  let data: any = null
+  let data: unknown = null
   if (text) {
     try {
       data = JSON.parse(text)
@@ -150,7 +152,9 @@ async function request<T>(path: string, method = 'GET', body?: unknown): Promise
     }
   }
   if (!response.ok) {
-    const detail = data && typeof data === 'object' ? data.detail : undefined
+    const detail = data && typeof data === 'object' && 'detail' in data
+      ? (data as { detail?: unknown }).detail
+      : undefined
     const msg =
       typeof detail === 'string'
         ? detail

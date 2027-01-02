@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { api, type UpgradeTask } from '../api'
+import { api, getErrorMessage, type UpgradeTask } from '../api'
 import { useI18n } from '../i18n'
 
 export type UpgradeTargetMeta = {
@@ -142,13 +142,13 @@ export function UpgradesProvider({
         // Immediately refresh tasks
         checkTasks()
         return task
-      } catch (e: any) {
+      } catch (e: unknown) {
         setOptimisticIds((prev) => {
           const next = new Set(prev)
           next.delete(instId)
           return next
         })
-        const errText = String(e?.message || e)
+        const errText = getErrorMessage(e)
         if (onToast) {
           onToast(
             language === 'zh'
@@ -191,14 +191,14 @@ export function UpgradesProvider({
               : `⚡ Queued ${res.queued} upgrade task(s) in background`
           )
         }
-      } catch (e: any) {
+      } catch (e: unknown) {
         setOptimisticIds((prev) => {
           const next = new Set(prev)
           candidates.forEach((id) => next.delete(id))
           return next
         })
         if (onToast) {
-          onToast(`❌ 批量升级失败: ${String(e?.message || e)}`)
+          onToast(`❌ 批量升级失败: ${getErrorMessage(e)}`)
         }
       }
     },
@@ -234,8 +234,8 @@ export function UpgradesProvider({
             )
           }
         }
-      } catch (e: any) {
-        if (onToast) onToast(`❌ 一键升级主机失败: ${String(e?.message || e)}`)
+      } catch (e: unknown) {
+        if (onToast) onToast(`❌ 一键升级主机失败: ${getErrorMessage(e)}`)
       }
     },
     [onToast, language, checkTasks]
@@ -270,8 +270,8 @@ export function UpgradesProvider({
             )
           }
         }
-      } catch (e: any) {
-        if (onToast) onToast(`❌ 一键升级 Agent 失败: ${String(e?.message || e)}`)
+      } catch (e: unknown) {
+        if (onToast) onToast(`❌ 一键升级 Agent 失败: ${getErrorMessage(e)}`)
       }
     },
     [onToast, language, checkTasks]
@@ -305,8 +305,8 @@ export function UpgradesProvider({
           )
         }
       }
-    } catch (e: any) {
-      if (onToast) onToast(`❌ 一键全机队升级失败: ${String(e?.message || e)}`)
+    } catch (e: unknown) {
+      if (onToast) onToast(`❌ 一键全机队升级失败: ${getErrorMessage(e)}`)
     }
   }, [onToast, language, checkTasks])
 

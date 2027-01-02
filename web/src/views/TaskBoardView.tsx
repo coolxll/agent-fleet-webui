@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getErrorMessage } from '../api'
 import {
   FleetTask,
   TaskDraft,
@@ -121,7 +122,7 @@ export default function TaskBoardView({
       const data = await taskApi.getGitHubBoard()
       if (!aliveRef.current) return
       setGhBoard(data)
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!aliveRef.current) return
       console.warn('Failed to fetch github board:', err)
     }
@@ -134,9 +135,9 @@ export default function TaskBoardView({
       if (!aliveRef.current) return
       setTasks(result.tasks)
       setError('')
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!aliveRef.current) return
-      setError(err instanceof Error ? err.message : String(err))
+      setError(getErrorMessage(err))
     }
   }, [])
 
@@ -267,8 +268,8 @@ export default function TaskBoardView({
       }
       setConfirmRetryOpen(false)
       await reloadLocal()
-    } catch (err: any) {
-      setError(String(err.message || err))
+    } catch (err: unknown) {
+      setError(getErrorMessage(err))
     } finally {
       setRetrying(false)
     }
@@ -293,8 +294,8 @@ export default function TaskBoardView({
       setNewIssueTitle('')
       setNewIssueBody(ISSUE_TEMPLATE)
       await reloadGitHub()
-    } catch (err: any) {
-      setError(String(err.message || err))
+    } catch (err: unknown) {
+      setError(getErrorMessage(err))
     } finally {
       setSubmittingIssue(false)
     }
@@ -306,8 +307,8 @@ export default function TaskBoardView({
       await taskApi.rerunGitHubAction(runId)
       setToast?.(zh ? `已触发重新运行 Action #${runId}` : `Triggered rerun for Action #${runId}`)
       await reloadGitHub()
-    } catch (err: any) {
-      setError(String(err.message || err))
+    } catch (err: unknown) {
+      setError(getErrorMessage(err))
     } finally {
       setRerunningRunId(null)
     }
@@ -329,9 +330,9 @@ export default function TaskBoardView({
   )
 
   const closedAndMerged = [
-    ...(ghBoard?.pull_requests || []).filter((p) => p.state === 'MERGED').slice(0, 10).map((p) => ({ ...p, _type: 'pr' })),
-    ...(ghBoard?.issues || []).filter((i) => i.state === 'CLOSED').slice(0, 10).map((i) => ({ ...i, _type: 'issue' })),
-  ].sort((a: any, b: any) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 15)
+    ...(ghBoard?.pull_requests || []).filter((p) => p.state === 'MERGED').slice(0, 10).map((p) => ({ ...p, _type: 'pr' as const })),
+    ...(ghBoard?.issues || []).filter((i) => i.state === 'CLOSED').slice(0, 10).map((i) => ({ ...i, _type: 'issue' as const })),
+  ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()).slice(0, 15)
 
   return (
     <div className="task-board">
@@ -696,7 +697,7 @@ export default function TaskBoardView({
                 <span>✅ 已交付 / 闭环</span>
                 <span>{closedAndMerged.length}</span>
               </h3>
-              {closedAndMerged.map((item: any) => {
+              {closedAndMerged.map((item) => {
                 const isPR = item._type === 'pr'
                 return (
                   <div
@@ -1087,8 +1088,8 @@ export default function TaskBoardView({
                 recoveryInfo ? recoveryInfo.safe_to_retry : !latestStage?.active_task_id
               )
               const remoteStateUnknown = Boolean(
-                (recoveryInfo?.safety_check as any)?.remote_state_unknown ??
-                (recoveryInfo as any)?.remote_state_unknown
+                recoveryInfo?.safety_check?.remote_state_unknown ??
+                recoveryInfo?.remote_state_unknown
               )
               const canResume = Boolean(recoveryInfo?.can_resume)
 
@@ -1274,12 +1275,12 @@ export default function TaskBoardView({
                           </code>
                           {herdrPane && (
                             <span className="tag" style={{ fontSize: 10 }}>
-                              Herdr: {herdrPane.pane_id || herdrPane.workspace_id}
+                              Herdr: {String(herdrPane.pane_id || herdrPane.workspace_id || '')}
                             </span>
                           )}
                           {paseoLoc && (
                             <span className="tag" style={{ fontSize: 10 }}>
-                              Paseo: {paseoLoc.endpoint || paseoLoc.session_id}
+                              Paseo: {String(paseoLoc.endpoint || paseoLoc.session_id || '')}
                             </span>
                           )}
                         </div>

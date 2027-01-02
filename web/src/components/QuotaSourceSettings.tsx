@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, type MagpieQuotaSource, type QuotaCollectionSettings } from '../api'
+import { api, getErrorMessage, type MagpieQuotaSource, type QuotaCollectionSettings } from '../api'
 import { useI18n } from '../i18n'
 
 export default function QuotaSourceSettings({ onChanged }: { onChanged: () => void }) {
@@ -21,8 +21,8 @@ export default function QuotaSourceSettings({ onChanged }: { onChanged: () => vo
     try {
       setSource(await api.magpieQuotaAccounts())
       setOpen(true)
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     } finally { setBusy(false) }
   }
 
@@ -30,7 +30,7 @@ export default function QuotaSourceSettings({ onChanged }: { onChanged: () => vo
     setBusy(true)
     setError(null)
     try { setSettings(await api.setQuotaCollection(next)) }
-    catch (e: any) { setError(String(e.message || e)) }
+    catch (e: unknown) { setError(getErrorMessage(e)) }
     finally { setBusy(false) }
   }
 
@@ -41,8 +41,8 @@ export default function QuotaSourceSettings({ onChanged }: { onChanged: () => vo
       await api.linkMagpieQuotaAccount(id)
       onChanged()
       setSource(await api.magpieQuotaAccounts())
-    } catch (e: any) {
-      setError(String(e.message || e))
+    } catch (e: unknown) {
+      setError(getErrorMessage(e))
     } finally { setBusy(false) }
   }
 

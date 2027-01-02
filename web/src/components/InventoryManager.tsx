@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   type InventoryHost,
   type SSHTestResult,
+  getErrorMessage,
   listInventoryHosts,
   updateInventoryHost,
   deleteInventoryHost,
@@ -36,8 +37,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
     try {
       const data = await listInventoryHosts()
       setHosts(data)
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setLoading(false)
     }
@@ -67,10 +68,10 @@ export default function InventoryManager({ onDataChanged }: Props) {
             : `Host ${host.name} SSH failed: ${res.error || 'unknown error'}`,
         })
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setMsg({
         type: 'err',
-        text: String(err.message || err),
+        text: getErrorMessage(err),
       })
     } finally {
       setTestingHostId(null)
@@ -84,8 +85,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
       })
       setHosts((prev) => prev.map((h) => (h.id === host.id ? updated : h)))
       onDataChanged?.()
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     }
   }
 
@@ -103,8 +104,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
         text: zh ? `主机 ${host.name} 已成功移除` : `Host ${host.name} deleted`,
       })
       onDataChanged?.()
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     }
   }
 
@@ -123,8 +124,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
         type: 'ok',
         text: zh ? '已成功导出 SQLite 主机配置为 YAML 文件' : 'Exported inventory YAML successfully',
       })
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setBusyAction(null)
     }
@@ -142,8 +143,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
           : `Imported legacy files (created: ${res.created}, updated: ${res.updated})`,
       })
       onDataChanged?.()
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setBusyAction(null)
     }
@@ -161,8 +162,8 @@ export default function InventoryManager({ onDataChanged }: Props) {
           : `Fleet runtimes synced (hosts seen: ${res.hosts_seen ?? 'ok'})`,
       })
       onDataChanged?.()
-    } catch (err: any) {
-      setMsg({ type: 'err', text: String(err.message || err) })
+    } catch (err: unknown) {
+      setMsg({ type: 'err', text: getErrorMessage(err) })
     } finally {
       setBusyAction(null)
     }

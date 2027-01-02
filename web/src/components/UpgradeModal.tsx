@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import AgentIcon, { agentLabel } from './AgentIcon'
-import { api, getUpdateCommand, UpgradeTask } from '../api'
+import { api, getErrorMessage, getUpdateCommand, UpgradeTask } from '../api'
 import { useI18n } from '../i18n'
 
 export type UpgradeTarget = {
@@ -81,7 +81,7 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
   const [upgradeTask, setUpgradeTask] = useState<UpgradeTask | null>(null)
   const [upgradeError, setUpgradeError] = useState<string | null>(null)
   const [showLogs, setShowLogs] = useState(false)
-  const pollTimerRef = useRef<any>(null)
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const aliveRef = useRef(true)
 
   const stopPolling = () => {
@@ -182,9 +182,9 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
       onSubmitted?.(task)
       if (!aliveRef.current) return
       onClose()
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!aliveRef.current) return
-      setUpgradeError(err.message || 'Failed to start upgrade task')
+      setUpgradeError(getErrorMessage(err) || 'Failed to start upgrade task')
       setSubmitting(false)
       setShowLogs(true)
     }
@@ -221,9 +221,9 @@ export default function UpgradeModal({ target, onClose, onUpgraded, onSubmitted 
       } else {
         pollTask(task.task_id)
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (!aliveRef.current) return
-      setUpgradeError(err.message || 'Failed to start upgrade task')
+      setUpgradeError(getErrorMessage(err) || 'Failed to start upgrade task')
       setUpgrading(false)
       setShowLogs(true)
     }

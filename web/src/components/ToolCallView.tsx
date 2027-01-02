@@ -1,5 +1,25 @@
 import React, { useState, useMemo } from 'react'
 
+export interface ToolCallPayload {
+  id?: string
+  name?: string
+  input?: unknown
+}
+
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val !== null && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null
+}
+
+function asNonEmptyString(val: unknown): string | undefined {
+  return typeof val === 'string' && val.length > 0 ? val : undefined
+}
+
+function asNumber(val: unknown): number | undefined {
+  return typeof val === 'number' ? val : undefined
+}
+
 export type ToolCategory =
   | 'command'
   | 'file_edit'
@@ -16,7 +36,7 @@ export interface ToolOutputStatus {
 }
 
 // Extract shell command string
-export function extractToolCommand(input: any): string | null {
+export function extractToolCommand(input: unknown): string | null {
   if (!input) return null
   if (typeof input === 'string') {
     const mBash = input.match(/Bash\(\{\s*command:\s*(["'])([\s\S]*?)\1\s*\}\)/)
@@ -29,15 +49,20 @@ export function extractToolCommand(input: any): string | null {
     }
     return input
   }
-  if (typeof input === 'object') {
-    if (input.CommandLine) {
-      const c = input.CommandLine
-      return typeof c === 'string' && c.startsWith('"') && c.endsWith('"') ? c.slice(1, -1) : c
+  const obj = asRecord(input)
+  if (obj) {
+    if (obj.CommandLine) {
+      const c = obj.CommandLine
+      return typeof c === 'string' && c.startsWith('"') && c.endsWith('"')
+        ? c.slice(1, -1)
+        : typeof c === 'string'
+          ? c
+          : String(c)
     }
-    if (input.command && typeof input.command === 'string') return input.command
-    if (input.cmd && typeof input.cmd === 'string') return input.cmd
-    if (input.code) {
-      const mBash = String(input.code).match(/Bash\(\{\s*command:\s*(["'])([\s\S]*?)\1\s*\}\)/)
+    if (typeof obj.command === 'string' && obj.command) return obj.command
+    if (typeof obj.cmd === 'string' && obj.cmd) return obj.cmd
+    if (obj.code) {
+      const mBash = String(obj.code).match(/Bash\(\{\s*command:\s*(["'])([\s\S]*?)\1\s*\}\)/)
       if (mBash) {
         try {
           return JSON.parse(`"${mBash[2]}"`)
@@ -45,26 +70,28 @@ export function extractToolCommand(input: any): string | null {
           return mBash[2]
         }
       }
-      return typeof input.code === 'string' ? input.code : JSON.stringify(input.code)
+      return typeof obj.code === 'string' ? obj.code : JSON.stringify(obj.code)
     }
   }
   return null
 }
 
 // Extract file path info
-export function extractFilePath(input: any): string | null {
+export function extractFilePath(input: unknown): string | null {
   if (!input) return null
   if (typeof input === 'string') {
     return input.startsWith('/') || input.startsWith('./') || input.includes('/') ? input : null
   }
-  if (typeof input === 'object') {
+  const obj = asRecord(input)
+  if (obj) {
+    const firstChange = Array.isArray(obj.changes) ? asRecord(obj.changes[0]) : null
     const raw =
-      input.AbsolutePath ||
-      input.TargetFile ||
-      input.file_path ||
-      input.filePath ||
-      input.path ||
-      input.changes?.[0]?.path ||
+      obj.AbsolutePath ||
+      obj.TargetFile ||
+      obj.file_path ||
+      obj.filePath ||
+      obj.path ||
+      firstChange?.path ||
       null
     return typeof raw === 'string' ? raw : raw != null ? String(raw) : null
   }
@@ -98,7 +125,7 @@ export function safeHttpUrl(raw: unknown): string | null {
 }
 
 // Extract web URL or search query
-export function extractWebTarget(input: any): { url?: string; query?: string; domain?: string } | null {
+export function extractWebTarget(input: unknown): { url?: string; query?: string; domain?: string } | null {
   if (!input) return null
   if (typeof input === 'string') {
     const safeUrl = safeHttpUrl(input)
@@ -107,10 +134,11 @@ export function extractWebTarget(input: any): { url?: string; query?: string; do
     }
     return null
   }
-  if (typeof input === 'object') {
-    const url = safeHttpUrl(input.url || input.Url || input.uri || input.link) ?? undefined
-    const query = input.query || input.search_query || input.q
-    const domain = input.domain || input.site
+  const obj = asRecord(input)
+  if (obj) {
+    const url = safeHttpUrl(obj.url || obj.Url || obj.uri || obj.link) ?? undefined
+    const query = asNonEmptyString(obj.query) || asNonEmptyString(obj.search_query) || asNonEmptyString(obj.q)
+    const domain = asNonEmptyString(obj.domain) || asNonEmptyString(obj.site)
     if (url || query) {
       return { url, query, domain }
     }
@@ -119,8 +147,9 @@ export function extractWebTarget(input: any): { url?: string; query?: string; do
 }
 
 // Classify tool by name and payload
-export function classifyTool(toolName: string, input: any): ToolCategory {
+export function classifyTool(toolName: string, input: unknown): ToolCategory {
   const name = (toolName || '').toLowerCase()
+  const obj = asRecord(input)
 
   // 1. Command Execution
   if (
@@ -139,7 +168,7 @@ export function classifyTool(toolName: string, input: any): ToolCategory {
       'zsh',
       'sh'
     ].some((c) => name.includes(c)) ||
-    (input && typeof input === 'object' && (input.CommandLine || (input.command && !name.includes('sql'))))
+    (obj && (obj.CommandLine || (obj.command && !name.includes('sql'))))
   ) {
     return 'command'
   }
@@ -160,13 +189,12 @@ export function classifyTool(toolName: string, input: any): ToolCategory {
       'str_replace_editor',
       'insert_code'
     ].some((f) => name.includes(f)) ||
-    (input &&
-      typeof input === 'object' &&
-      ((input.TargetContent !== undefined && input.ReplacementContent !== undefined) ||
-        (input.old_string !== undefined && input.new_string !== undefined) ||
-        (input.TargetFile && input.CodeContent !== undefined) ||
-        input.patch !== undefined ||
-        input.diff !== undefined))
+    (obj &&
+      ((obj.TargetContent !== undefined && obj.ReplacementContent !== undefined) ||
+        (obj.old_string !== undefined && obj.new_string !== undefined) ||
+        (obj.TargetFile && obj.CodeContent !== undefined) ||
+        obj.patch !== undefined ||
+        obj.diff !== undefined))
   ) {
     return 'file_edit'
   }
@@ -176,7 +204,7 @@ export function classifyTool(toolName: string, input: any): ToolCategory {
     ['view_file', 'read_file', 'cat', 'filereadtool', 'read', 'open_file', 'readfile', 'head', 'tail'].some(
       (r) => name.includes(r)
     ) ||
-    (input && typeof input === 'object' && input.AbsolutePath && !input.TargetContent && !input.CodeContent)
+    (obj && obj.AbsolutePath && !obj.TargetContent && !obj.CodeContent)
   ) {
     return 'file_read'
   }
@@ -196,13 +224,13 @@ export function classifyTool(toolName: string, input: any): ToolCategory {
       'curl',
       'http_request'
     ].some((w) => name.includes(w)) ||
-    (input && typeof input === 'object' && (input.query !== undefined || input.url !== undefined || input.Url !== undefined))
+    (obj && (obj.query !== undefined || obj.url !== undefined || obj.Url !== undefined))
   ) {
     return 'web_search'
   }
 
   // 5. MCP Tools
-  if (name.includes('mcp') || name.startsWith('call_mcp') || (input && input.ServerName && input.ToolName)) {
+  if (name.includes('mcp') || name.startsWith('call_mcp') || (obj && obj.ServerName && obj.ToolName)) {
     return 'mcp'
   }
 
@@ -407,12 +435,13 @@ export function CommandExecutionCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
+  const inputObj = asRecord(call?.input)
   const cmd = extractToolCommand(call?.input) || ''
-  const cwd = call?.input?.Cwd || call?.input?.cwd || call?.input?.dir || null
-  const persistent = call?.input?.RunPersistent
+  const cwd = inputObj ? (inputObj.Cwd || inputObj.cwd || inputObj.dir || null) : null
+  const persistent = Boolean(inputObj?.RunPersistent)
   const toolName = call?.name || 'run_command'
   const status = output ? parseToolOutputStatus(output) : undefined
 
@@ -422,8 +451,8 @@ export function CommandExecutionCard({
         <div className="tool-header-left">
           <span className="tool-type-icon">💻</span>
           <span className="tool-name-badge">{toolName}</span>
-          {cwd && (
-            <span className="tool-cwd-badge" title={`Working directory: ${cwd}`}>
+          {Boolean(cwd) && (
+            <span className="tool-cwd-badge" title={`Working directory: ${String(cwd)}`}>
               📁 {String(cwd).replace(/^\/Users\/[^/]+/, '~')}
             </span>
           )}
@@ -449,12 +478,12 @@ export function FileEditCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
   const [viewMode, setViewMode] = useState<'unified' | 'split'>('unified')
-  const input = call?.input || {}
-  const rawFilePath = extractFilePath(input)
+  const input = asRecord(call?.input) || {}
+  const rawFilePath = extractFilePath(call?.input)
   const filePath = typeof rawFilePath === 'string' && rawFilePath ? rawFilePath : 'unknown file'
   const toolName = call?.name || 'edit_file'
 
@@ -464,11 +493,15 @@ export function FileEditCard({
   const codeContent = toTextOrNull(input.CodeContent ?? input.content)
   const patchContent = toTextOrNull(input.patch ?? input.diff)
 
-  const startLine = input.StartLine ?? input.start_line
-  const endLine = input.EndLine ?? input.end_line
+  const startLine = asNumber(input.StartLine ?? input.start_line)
+  const endLine = asNumber(input.EndLine ?? input.end_line)
   const isOverwrite = input.Overwrite === true
   const isAppend = input.Append === true
-  const instruction = input.Instruction || input.Description || input.description || input.toolSummary
+  const instruction =
+    asNonEmptyString(input.Instruction) ||
+    asNonEmptyString(input.Description) ||
+    asNonEmptyString(input.description) ||
+    asNonEmptyString(input.toolSummary)
 
   // Split path for readability
   const slashIdx = filePath.lastIndexOf('/')
@@ -644,16 +677,19 @@ export function FileReadCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
-  const input = call?.input || {}
-  const rawFilePath = extractFilePath(input)
+  const input = asRecord(call?.input) || {}
+  const rawFilePath = extractFilePath(call?.input)
   const filePath = typeof rawFilePath === 'string' && rawFilePath ? rawFilePath : 'unknown file'
   const toolName = call?.name || 'view_file'
-  const startLine = input.StartLine ?? input.start_line ?? input.offset
-  const endLine = input.EndLine ?? input.end_line ?? input.limit
-  const summary = input.toolAction || input.toolSummary || input.description
+  const startLine = asNumber(input.StartLine ?? input.start_line ?? input.offset)
+  const endLine = asNumber(input.EndLine ?? input.end_line ?? input.limit)
+  const summary =
+    asNonEmptyString(input.toolAction) ||
+    asNonEmptyString(input.toolSummary) ||
+    asNonEmptyString(input.description)
 
   const slashIdx = filePath.lastIndexOf('/')
   const dirPart = slashIdx !== -1 ? filePath.slice(0, slashIdx + 1) : ''
@@ -697,14 +733,14 @@ export function WebSearchCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
-  const input = call?.input || {}
-  const webTarget = extractWebTarget(input)
+  const input = asRecord(call?.input) || {}
+  const webTarget = extractWebTarget(call?.input)
   const safeUrl = safeHttpUrl(webTarget?.url)
   const toolName = call?.name || 'web_search'
-  const summary = input.toolAction || input.toolSummary
+  const summary = asNonEmptyString(input.toolAction) || asNonEmptyString(input.toolSummary)
 
   return (
     <div className="tool-unified-card tool-web-card">
@@ -756,12 +792,21 @@ export function McpToolCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
-  const input = call?.input || {}
-  const serverName = input.ServerName || input.server_name || input.server || 'mcp'
-  const toolName = input.ToolName || input.tool_name || input.tool || call?.name || 'tool'
+  const input = asRecord(call?.input) || {}
+  const serverName =
+    asNonEmptyString(input.ServerName) ||
+    asNonEmptyString(input.server_name) ||
+    asNonEmptyString(input.server) ||
+    'mcp'
+  const toolName =
+    asNonEmptyString(input.ToolName) ||
+    asNonEmptyString(input.tool_name) ||
+    asNonEmptyString(input.tool) ||
+    call?.name ||
+    'tool'
   const args = input.Arguments || input.arguments || input.args || {}
 
   return (
@@ -784,7 +829,7 @@ export function McpToolCard({
 }
 
 // Key-Value Pill renderer for parameters
-export function GenericParamPills({ input }: { input: any }) {
+export function GenericParamPills({ input }: { input: unknown }) {
   if (!input || (typeof input === 'object' && Object.keys(input).length === 0)) {
     return null
   }
@@ -800,7 +845,7 @@ export function GenericParamPills({ input }: { input: any }) {
     )
   }
 
-  const entries = Object.entries(input).filter(([k]) => {
+  const entries = Object.entries(input as Record<string, unknown>).filter(([k]) => {
     // Hide large duplicated metadata fields if rendered elsewhere
     return !['toolAction', 'toolSummary'].includes(k)
   })
@@ -893,11 +938,15 @@ export function GenericToolCard({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
   const name = call?.name || 'tool'
-  const summary = call?.input?.toolSummary || call?.input?.toolAction || call?.input?.description
+  const input = asRecord(call?.input)
+  const summary =
+    asNonEmptyString(input?.toolSummary) ||
+    asNonEmptyString(input?.toolAction) ||
+    asNonEmptyString(input?.description)
 
   return (
     <div className="tool-unified-card tool-generic-card">
@@ -921,7 +970,7 @@ export function ToolCallView({
   call,
   output
 }: {
-  call: any
+  call: ToolCallPayload | null | undefined
   output?: string | null
 }) {
   // If call is missing and only output is provided (orphan output)
@@ -953,7 +1002,7 @@ export function ToolCallView({
 }
 
 // Backward-compatible alias
-export function ToolCallItemView({ call }: { call: any }) {
+export function ToolCallItemView({ call }: { call: ToolCallPayload }) {
   return <ToolCallView call={call} output={null} />
 }
 

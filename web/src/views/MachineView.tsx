@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api'
+import { api, getErrorMessage, type MachineDetail } from '../api'
 import AgentIcon, { agentLabel } from '../components/AgentIcon'
 import UpgradeModal, { UpgradeIcon, UpgradeTarget } from '../components/UpgradeModal'
 import { useI18n, type TranslationKey } from '../i18n'
@@ -13,7 +13,7 @@ export default function MachineView({
   onOpenAgent: (id: string, agentName?: string) => void
 }) {
   const { t } = useI18n()
-  const [data, setData] = useState<any>(null)
+  const [data, setData] = useState<MachineDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [upgradeTarget, setUpgradeTarget] = useState<UpgradeTarget | null>(null)
 
@@ -28,7 +28,7 @@ export default function MachineView({
     api
       .machine(hostId)
       .then((d) => alive && setData(d))
-      .catch((e: any) => alive && setError(String(e.message || e)))
+      .catch((e: unknown) => alive && setError(getErrorMessage(e)))
     return () => {
       alive = false
     }
@@ -52,10 +52,10 @@ export default function MachineView({
         <div className="card">
           <div className="label">{t('machine.platform')}</div>
           <div className="value" style={{ fontSize: 18 }}>
-            {data.runtimes.map((r: any) => r.os_name || r.kind).filter(Boolean)[0] || t('common.unknown')}
+            {data.runtimes.map((r) => r.os_name || r.kind).filter(Boolean)[0] || t('common.unknown')}
           </div>
           <div className="hint">
-            {data.runtimes.map((r: any) => (r.kind === 'wsl' ? 'WSL' : r.kind)).join(', ')}
+            {data.runtimes.map((r) => (r.kind === 'wsl' ? 'WSL' : r.kind)).join(', ')}
           </div>
         </div>
         <div className="card">
@@ -66,21 +66,21 @@ export default function MachineView({
         <div className="card">
           <div className="label">{t('machine.reachability')}</div>
           <div className="value" style={{ fontSize: 18 }}>
-            {data.runtimes.some((r: any) => r.reachable === true)
+            {data.runtimes.some((r) => r.reachable === true)
               ? t('common.online')
-              : data.runtimes.some((r: any) => r.reachable === false)
+              : data.runtimes.some((r) => r.reachable === false)
                 ? t('common.offline')
                 : t('common.unscanned')}
           </div>
           <div className="hint">
             {t('machine.errorsHint', {
-              count: data.runtimes.filter((r: any) => r.last_error).length
+              count: data.runtimes.filter((r) => r.last_error).length
             })}
           </div>
         </div>
       </div>
 
-      {data.runtimes.map((rt: any) => (
+      {data.runtimes.map((rt) => (
         <div className="panel" key={rt.id}>
           <h2>
             <span>
@@ -110,8 +110,8 @@ export default function MachineView({
               <div className="muted small">{t('machine.noAgentsOnMachine')}</div>
             ) : (
               <div className="agent-cards">
-                {rt.installations.map((i: any) => {
-                  const cs = i.config_summary || {}
+                {rt.installations.map((i) => {
+                  const cs = i.config_summary || { model: null, provider: null, base_url: null }
                   return (
                     <div
                       className="agent-card"

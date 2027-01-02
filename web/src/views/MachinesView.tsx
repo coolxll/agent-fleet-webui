@@ -1,14 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { api, type InstallationDetail } from '../api'
+import {
+  api,
+  getErrorMessage,
+  type HostSummary,
+  type InstallationDetail,
+  type MachineDetail,
+  type Runtime,
+} from '../api'
 import AgentIcon, { agentLabel, agentColor } from '../components/AgentIcon'
 import AgentDetail from '../components/AgentDetail'
 import UpgradeModal, { UpgradeIcon, UpgradeTarget } from '../components/UpgradeModal'
-import { useI18n, type TranslationKey } from '../i18n'
+import { useI18n, type TranslationFn, type TranslationKey } from '../i18n'
 import { useUpgrades } from '../context/UpgradesContext'
 import { RuntimeDaemonsSummary } from './DaemonsView'
 import InventoryModal from '../components/InventoryModal'
 
-function ago(iso: string | null, t: any): string {
+type HostAgentDetailRow = NonNullable<Runtime['agent_details']>[number] & {
+  host: string
+  rtKey: string
+  osName: string | null
+  instId?: string
+  rtId: string
+}
+
+function ago(iso: string | null, t: TranslationFn): string {
   if (!iso) return ''
   const then = new Date(iso).getTime()
   const secs = Math.max(0, Math.floor((Date.now() - then) / 1000))
@@ -246,11 +261,11 @@ export default function MachinesView({
     triggerFleetUpgradeAll,
     openTasksDrawer
   } = useUpgrades()
-  const [hosts, setHosts] = useState<any[]>([])
+  const [hosts, setHosts] = useState<HostSummary[]>([])
   const [selectedHostId, setSelectedHostId] = useState<string | null>(() => {
     return initialHostId || localStorage.getItem('agent_fleet_selected_host') || null
   })
-  const [hostDetail, setHostDetail] = useState<any>(null)
+  const [hostDetail, setHostDetail] = useState<MachineDetail | null>(null)
   const [activeRuntimeKey, setActiveRuntimeKey] = useState<string>('all')
   const [activeInstId, setActiveInstId] = useState<string | null>(null)
   const [instDetail, setInstDetail] = useState<InstallationDetail | null>(null)
@@ -282,17 +297,17 @@ export default function MachinesView({
         setError(null)
         setHosts(r.hosts)
         setSelectedHostId((prev) => {
-          if (prev && r.hosts.some((h: any) => h.id === prev)) {
+          if (prev && r.hosts.some((h) => h.id === prev)) {
             return prev
           }
           const saved = localStorage.getItem('agent_fleet_selected_host')
-          if (saved && r.hosts.some((h: any) => h.id === saved)) {
+          if (saved && r.hosts.some((h) => h.id === saved)) {
             return saved
           }
           const local = r.hosts.find(
-            (h: any) =>
+            (h) =>
               h.name.includes('local') ||
-              h.runtimes?.some((rt: any) => rt.transport === 'local')
+              h.runtimes?.some((rt) => rt.transport === 'local')
           )
           const chosen = local ? local.id : r.hosts[0]?.id || null
           if (chosen) {
@@ -301,7 +316,7 @@ export default function MachinesView({
           return chosen
         })
       })
-      .catch((e: any) => setError(String(e.message || e))),
+      .catch((e: unknown) => setError(getErrorMessage(e))),
   [])
 
   useEffect(() => {
@@ -321,19 +336,19 @@ export default function MachinesView({
         setHostDetail(d)
         setActiveRuntimeKey((prev) => {
           if (prev === 'all') return 'all'
-          const exists = d.runtimes?.some((r: any) => r.key === prev)
+          const exists = d.runtimes?.some((r) => r.key === prev)
           return exists ? prev : 'all'
         })
-        const allInsts = (d.runtimes || []).flatMap((r: any) => r.installations || [])
-        const firstDetected = allInsts.find((i: any) => i.detected) || allInsts[0]
+        const allInsts = (d.runtimes || []).flatMap((r) => r.installations || [])
+        const firstDetected = allInsts.find((i) => i.detected) || allInsts[0]
         setActiveInstId((prev) => {
-          if (prev && allInsts.some((i: any) => i.id === prev)) {
+          if (prev && allInsts.some((i) => i.id === prev)) {
             return prev
           }
           return firstDetected ? firstDetected.id : null
         })
       })
-      .catch((e: any) => setError(String(e.message || e)))
+      .catch((e: unknown) => setError(getErrorMessage(e)))
   }, [])
 
   useEffect(() => {
@@ -378,10 +393,10 @@ export default function MachinesView({
     }
   }, [refreshSignal, selectedHostId, loadHosts, loadHostDetail])
 
-  const handleRescanHost = async (e: React.MouseEvent, h: any) => {
+  const handleRescanHost = async (e: React.MouseEvent, h: { id: string; runtimes?: { id: string }[] }) => {
     e.stopPropagation()
     const rts = h.runtimes || []
-    const ids = rts.map((r: any) => r.id).filter(Boolean)
+    const ids = rts.map((r) => r.id).filter(Boolean)
     if (!ids.length) return
     setRescanningHost(h.id)
     try {
@@ -412,7 +427,7 @@ export default function MachinesView({
     }
   }
 
-  const handleCopySsh = (e: React.MouseEvent, h: any) => {
+  const handleCopySsh = (e: React.MouseEvent, h: { id: string; name: string; hostname?: string | null }) => {
     e.stopPropagation()
     const sshTarget = h.hostname || h.name
     navigator.clipboard.writeText(`ssh ${sshTarget}`)
@@ -439,7 +454,7 @@ export default function MachinesView({
       const rts = h.runtimes || []
       const isLocal =
         h.name.includes('local') ||
-        rts.some((r: any) => r.transport === 'local')
+        rts.some((r) => r.transport === 'local')
       return !isLocal
     })
   }, [hosts])
@@ -454,8 +469,8 @@ export default function MachinesView({
         loadHosts()
         setScanningFleet(false)
       }, 3000)
-    } catch (err: any) {
-      setError(String(err.message || err))
+    } catch (err: unknown) {
+      setError(getErrorMessage(err))
       setScanningFleet(false)
     }
   }, [scanningFleet, loadHosts])
@@ -467,10 +482,10 @@ export default function MachinesView({
     list.sort((a, b) => {
       const aIsLocal =
         a.name.includes('local') ||
-        a.runtimes?.some((rt: any) => rt.transport === 'local')
+        a.runtimes?.some((rt) => rt.transport === 'local')
       const bIsLocal =
         b.name.includes('local') ||
-        b.runtimes?.some((rt: any) => rt.transport === 'local')
+        b.runtimes?.some((rt) => rt.transport === 'local')
       if (aIsLocal && !bIsLocal) return -1
       if (!aIsLocal && bIsLocal) return 1
       return a.name.localeCompare(b.name)
@@ -486,11 +501,11 @@ export default function MachinesView({
     }
 
     if (filterMode === 'online') {
-      list = list.filter((h) => h.runtimes?.some((r: any) => r.reachable === true))
+      list = list.filter((h) => h.runtimes?.some((r) => r.reachable === true))
     } else if (filterMode === 'behind') {
       list = list.filter((h) =>
-        h.runtimes?.some((r: any) =>
-          r.agent_details?.some((ad: any) => ad.version_state === 'behind')
+        h.runtimes?.some((r) =>
+          r.agent_details?.some((ad) => ad.version_state === 'behind')
         )
       )
     }
@@ -502,15 +517,15 @@ export default function MachinesView({
     if (!hostDetail) return []
     let rts = hostDetail.runtimes || []
     if (activeRuntimeKey !== 'all') {
-      rts = rts.filter((r: any) => r.key === activeRuntimeKey)
+      rts = rts.filter((r) => r.key === activeRuntimeKey)
     }
-    return rts.flatMap((r: any) =>
-      (r.installations || []).map((i: any) => ({ ...i, runtimeKey: r.key, runtimeKind: r.kind, runtimeId: r.id }))
+    return rts.flatMap((r) =>
+      (r.installations || []).map((i) => ({ ...i, runtimeKey: r.key, runtimeKind: r.kind, runtimeId: r.id }))
     )
   }, [hostDetail, activeRuntimeKey])
 
-  const installedAgents = currentInstallations.filter((i: any) => i.detected)
-  const uninstalledAgents = currentInstallations.filter((i: any) => !i.detected)
+  const installedAgents = currentInstallations.filter((i) => i.detected)
+  const uninstalledAgents = currentInstallations.filter((i) => !i.detected)
 
   const totalBehindCount = useMemo(() => {
     let count = 0
@@ -663,26 +678,26 @@ export default function MachinesView({
             <div className="workbench-nav-list">
               {filteredHosts.map((h) => {
                 const rts = h.runtimes || []
-                const online = rts.some((r: any) => r.reachable === true)
-                const offline = rts.length > 0 && rts.every((r: any) => r.reachable === false)
+                const online = rts.some((r) => r.reachable === true)
+                const offline = rts.length > 0 && rts.every((r) => r.reachable === false)
                 const isSelected = selectedHostId === h.id
                 const isLocal =
                   h.name.includes('local') ||
-                  rts.some((r: any) => r.transport === 'local')
+                  rts.some((r) => r.transport === 'local')
 
-                const hasBehind = rts.some((r: any) =>
-                  r.agent_details?.some((ad: any) => ad.version_state === 'behind')
+                const hasBehind = rts.some((r) =>
+                  r.agent_details?.some((ad) => ad.version_state === 'behind')
                 )
 
                 // Last success time
                 const lastSuccess = rts
-                  .map((r: any) => r.last_success_at)
-                  .filter(Boolean)
+                  .map((r) => r.last_success_at)
+                  .filter((v): v is string => Boolean(v))
                   .sort()
                   .reverse()[0]
 
                 const agentIds: string[] = Array.from(
-                  new Set(rts.flatMap((r: any) => (r.agents as string[]) || []))
+                  new Set(rts.flatMap((r) => r.agents || []))
                 )
 
                 return (
@@ -769,9 +784,9 @@ export default function MachinesView({
                         <span
                           className={
                             'dot ' +
-                            (hostDetail.runtimes.some((r: any) => r.reachable === true)
+                            (hostDetail.runtimes.some((r) => r.reachable === true)
                               ? 'on'
-                              : hostDetail.runtimes.some((r: any) => r.reachable === false)
+                              : hostDetail.runtimes.some((r) => r.reachable === false)
                                 ? 'off'
                                 : 'unk')
                           }
@@ -784,9 +799,9 @@ export default function MachinesView({
                         )}
                       </div>
                       <div className="muted small" style={{ marginTop: 4 }}>
-                        {hostDetail.runtimes.map((r: any) => r.os_name || r.kind).filter(Boolean).join(' · ') || '—'}
-                        {hostDetail.runtimes.some((r: any) => r.collect_user) && (
-                          <span> · @{hostDetail.runtimes.map((r: any) => r.collect_user).filter(Boolean).join(', ')}</span>
+                        {hostDetail.runtimes.map((r) => r.os_name || r.kind).filter(Boolean).join(' · ') || '—'}
+                        {hostDetail.runtimes.some((r) => r.collect_user) && (
+                          <span> · @{hostDetail.runtimes.map((r) => r.collect_user).filter(Boolean).join(', ')}</span>
                         )}
                       </div>
                     </div>
@@ -819,7 +834,7 @@ export default function MachinesView({
                       >
                         {language === 'zh' ? '全部环境' : 'All Runtimes'}
                       </button>
-                      {hostDetail.runtimes.map((r: any) => (
+                      {hostDetail.runtimes.map((r) => (
                         <button
                           key={r.id}
                           className={'btn small ' + (activeRuntimeKey === r.key ? 'primary' : '')}
@@ -835,8 +850,8 @@ export default function MachinesView({
                 </div>
 
                 {(hostDetail.runtimes || [])
-                  .filter((rt: any) => activeRuntimeKey === 'all' || rt.key === activeRuntimeKey)
-                  .map((rt: any) => (
+                  .filter((rt) => activeRuntimeKey === 'all' || rt.key === activeRuntimeKey)
+                  .map((rt) => (
                     <RuntimeDaemonsSummary key={rt.id} runtimeId={rt.id} refreshSignal={refreshSignal} />
                   ))}
 
@@ -847,7 +862,7 @@ export default function MachinesView({
                       {language === 'zh' ? '已安装 AGENT (点击即刻切换下方配置)' : 'INSTALLED AGENTS'}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {installedAgents.some((i: any) => i.version_state === 'behind') && hostDetail && (
+                      {installedAgents.some((i) => i.version_state === 'behind') && hostDetail && (
                         <button
                           className="btn small"
                           onClick={() => triggerMachineUpgradeAll(selectedHostId!, hostDetail.name)}
@@ -865,8 +880,8 @@ export default function MachinesView({
                           <span>⚡</span>
                           <span>
                             {language === 'zh'
-                              ? `一键更新本机 (${installedAgents.filter((i: any) => i.version_state === 'behind').length})`
-                              : `Upgrade All Behind (${installedAgents.filter((i: any) => i.version_state === 'behind').length})`}
+                              ? `一键更新本机 (${installedAgents.filter((i) => i.version_state === 'behind').length})`
+                              : `Upgrade All Behind (${installedAgents.filter((i) => i.version_state === 'behind').length})`}
                           </span>
                         </button>
                       )}
@@ -882,10 +897,10 @@ export default function MachinesView({
                     </div>
                   ) : (
                     <div className="agent-switcher-strip">
-                      {installedAgents.map((i: any) => {
+                      {installedAgents.map((i) => {
                         const isSelected = activeInstId === i.id
                         const isBehind = i.version_state === 'behind'
-                        const cs = i.config_summary || {}
+                        const cs = i.config_summary || { model: null }
 
                         return (
                           <div
@@ -976,7 +991,7 @@ export default function MachinesView({
                   {uninstalledAgents.length > 0 && (
                     <div className="muted small" style={{ marginTop: 8, fontSize: 12 }}>
                       <span>+ {uninstalledAgents.length} {language === 'zh' ? '个未安装' : 'not installed'}: </span>
-                      {uninstalledAgents.map((a: any) => agentLabel(a.agent)).join(', ')}
+                      {uninstalledAgents.map((a) => agentLabel(a.agent)).join(', ')}
                     </div>
                   )}
                 </div>
@@ -1033,10 +1048,10 @@ export default function MachinesView({
               <tbody>
                 {filteredHosts.map((h) => {
                   const rts = h.runtimes || []
-                  const online = rts.some((r: any) => r.reachable === true)
-                  const offline = rts.length > 0 && rts.every((r: any) => r.reachable === false)
+                  const online = rts.some((r) => r.reachable === true)
+                  const offline = rts.length > 0 && rts.every((r) => r.reachable === false)
 
-                  const agentDetails: any[] = []
+                  const agentDetails: HostAgentDetailRow[] = []
                   const seenAgents = new Set<string>()
                   for (const rt of rts) {
                     for (const ad of rt.agent_details || []) {
@@ -1048,13 +1063,13 @@ export default function MachinesView({
                   }
 
                   const allAgentIds: string[] = Array.from(
-                    new Set(rts.flatMap((r: any) => (r.agents as string[]) || []))
+                    new Set(rts.flatMap((r) => r.agents || []))
                   )
 
                   const osStrings = Array.from(
                     new Set(
                       rts
-                        .map((r: any) => {
+                        .map((r) => {
                           const parts = [r.os_name || r.kind]
                           if (r.arch) parts.push(r.arch)
                           return parts.filter(Boolean).join(' ')
@@ -1064,12 +1079,12 @@ export default function MachinesView({
                   ).join(' · ')
 
                   const userString = Array.from(
-                    new Set(rts.map((r: any) => r.collect_user).filter(Boolean))
+                    new Set(rts.map((r) => r.collect_user).filter(Boolean))
                   ).join(', ')
 
                   const lastSuccess = rts
-                    .map((r: any) => r.last_success_at)
-                    .filter(Boolean)
+                    .map((r) => r.last_success_at)
+                    .filter((v): v is string => Boolean(v))
                     .sort()
                     .reverse()[0]
 
@@ -1091,10 +1106,10 @@ export default function MachinesView({
                         </div>
                         <div className="ts-tag-row">
                           {userString && <span className="ts-tag">@{userString}</span>}
-                          {rts.some((r: any) => r.transport === 'ssh') && (
+                          {rts.some((r) => r.transport === 'ssh') && (
                             <span className="ts-tag blue">SSH</span>
                           )}
-                          {rts.some((r: any) => r.wsl_distro) && (
+                          {rts.some((r) => r.wsl_distro) && (
                             <span className="ts-tag">WSL</span>
                           )}
                           {lastSuccess && (
@@ -1111,15 +1126,16 @@ export default function MachinesView({
                           {h.hostname || h.name}
                         </div>
                         <div className="muted small" style={{ marginTop: 4 }}>
-                          {rts.map((r: any) => r.ssh_target || r.key).filter(Boolean).join(', ')}
+                          {rts.map((r) => r.ssh_target || r.key).filter(Boolean).join(', ')}
                         </div>
                       </td>
 
                       <td>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                           {agentDetails.length > 0 ? (
-                            agentDetails.map((ad: any) => {
+                            agentDetails.map((ad) => {
                               const isBehind = ad.version_state === 'behind'
+                              const upgradingThis = Boolean(ad.instId && isUpgrading(ad.instId))
                               return (
                                 <div
                                   key={ad.agent}
@@ -1135,9 +1151,9 @@ export default function MachinesView({
                                   {isBehind && (
                                     <UpgradeIcon
                                       size={12}
-                                      upgrading={isUpgrading(ad.instId)}
+                                      upgrading={upgradingThis}
                                       title={
-                                        isUpgrading(ad.instId)
+                                        upgradingThis
                                           ? (language === 'zh' ? '正在后台升级中... (点击查看任务中心)' : 'Upgrading in background... (click to view tasks)')
                                           : (language === 'zh'
                                               ? `${t('version.behind', { version: ad.latest_available || '' })} (点击直接升级，Alt+点击查看命令)`
@@ -1145,7 +1161,7 @@ export default function MachinesView({
                                       }
                                       onClick={(e) => {
                                         e.stopPropagation()
-                                        if (isUpgrading(ad.instId)) {
+                                        if (upgradingThis) {
                                           openTasksDrawer()
                                           return
                                         }
@@ -1203,7 +1219,7 @@ export default function MachinesView({
 
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                          {agentDetails.some((ad: any) => ad.version_state === 'behind') && (
+                          {agentDetails.some((ad) => ad.version_state === 'behind') && (
                             <button
                               className="btn small"
                               onClick={() => triggerMachineUpgradeAll(h.id, h.name)}
