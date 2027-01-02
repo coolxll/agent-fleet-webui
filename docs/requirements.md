@@ -140,7 +140,7 @@ automated test or the evidence in `progress.md`.
 | --- | --- | --- | --- |
 | DATA-1 | Identity is (host, runtime, user, agent). | Windows native hosts and each WSL distro are distinct runtimes and never merged. | `tests/test_scan.py` |
 | DATA-2 | Keep last known good data. | A failed scan updates connectivity and the error only; agent facts and the last snapshot stay untouched. | `test_connection_failure_keeps_previous_data` |
-| DATA-3 | Mark data stale. | A runtime is flagged `stale` once its last success is older than `AGENT_FLEET_SCAN_TTL_SECONDS` (6h) plus a 60s grace; a runtime that never succeeded has no stale flag and is reported as not scanned. | `api/routes.py` (`_stale`), API check |
+| DATA-3 | Mark data stale. | A runtime is flagged `stale` once its last success is older than `AGENT_FLEET_SCAN_TTL_SECONDS` (6h) plus a 60s grace; a runtime that never succeeded has no stale flag and is reported as not scanned. | `api/_shared.py` (`_stale`, re-exported via `api/routes.py`), API check |
 | DATA-4 | Snapshot every success. | Each successful scan writes one snapshot (status, version, sanitized config) per runtime. | `test_scan_service_records_per_runtime_tasks` |
 | DATA-5 | Config retention. | When a scan produces nothing usable (`empty`/`error`/`unsupported`), the previous config is kept and still pointed at. | `tests/test_scan.py`, code review of `services/persist.py` |
 
@@ -164,7 +164,7 @@ automated test or the evidence in `progress.md`.
 | API-1 | Read-only HTTP API plus scan triggers. | All routes under `/api`; reads never mutate remote state; the only writes are scan runs, schedule state, inventory sync and the runtime enable flag. | `tests/test_api.py` |
 | CLI-1 | Command-line parity. | `sync`, `runtimes`, `probe <target>`, `scan [--host <name> | --runtime <id>]` work without the UI. | `python -m agent_fleet.cli --help`, manual |
 | OPS-1 | Safe default deployment. | One process, SQLite only, no authentication; intended to bind to loopback and not be exposed to untrusted networks. | code review (`main.py`, CORS) |
-| OPS-2 | Configuration by environment. | `AGENT_FLEET_*` variables cover storage, inventory, timeouts, concurrency, TTL, auth secret and local runtime. | `README.md`, `settings.py` |
+| OPS-2 | Configuration by environment. | `AGENT_FLEET_*` variables cover storage, inventory, timeouts, concurrency, TTL, CORS origins, auth secret and local runtime. | `README.md`, `settings.py` |
 | OPS-3 | API access control. | Optional `AGENT_FLEET_API_SECRET` enforces Bearer token authentication; supports `AGENT_FLEET_ALLOW_ANONYMOUS_READONLY=true` (default: read allowed, writes require auth) or `false` (strict auth required for all routes). | `tests/test_security_auth.py` |
 
 ### Remote operations and execution

@@ -6,11 +6,11 @@
 
 ## 1. 架构与运行基准
 
-- **后端**：Python 3.13+、FastAPI、Uvicorn、SQLAlchemy、Pydantic-Settings、OpenSSH（原生客户端）。入口 `backend/agent_fleet/`，CLI 入口 `backend/agent_fleet/cli.py`（包装脚本 `scripts/agent-fleet`）。
-- **前端**：Node 20+、React 18、TypeScript、Vite（`web/`）。
+- **后端**：Python 3.12+（推荐 3.13）、FastAPI、Uvicorn、SQLAlchemy、Pydantic-Settings、OpenSSH（原生客户端）。入口 `backend/agent_fleet/`，CLI 门面 `backend/agent_fleet/cli.py` + `backend/agent_fleet/cli_commands/`（包装脚本 `scripts/agent-fleet`，PEP 621 入口 `agent-fleet`）。
+- **前端**：Node 20+、React 18、TypeScript、Vite、Vitest（`web/`）。
 - **存储与配置**：SQLite（`data/fleet.db`）与本地配额元数据（`data/`）；所有路径与配置必须走 `agent_fleet.settings.Settings` 及 `AGENT_FLEET_*` 环境变量，**严禁硬编码主机绝对路径**。
 - **交付形态**：生产模式由 FastAPI 单进程托管 `web/dist`；开发模式通过 `./start.sh --dev` 启动 FastAPI + Vite 代理。
-- **架构索引**：详细设计见 [docs/architecture.md](docs/architecture.md)、[docs/domain-models.md](docs/domain-models.md) 与 [docs/README.md](docs/README.md)。
+- **架构索引**：详细设计见 [docs/architecture.md](docs/architecture.md)、[docs/module-map.md](docs/module-map.md)、[docs/domain-models.md](docs/domain-models.md) 与 [docs/README.md](docs/README.md)。
 
 ---
 
@@ -54,8 +54,8 @@ PYTHONPATH=backend .venv/bin/python -m pytest tests/test_cli.py -v
 # CLI 入口与帮助检查
 ./scripts/agent-fleet --help
 
-# 前端类型检查与生产构建
-cd web && npm run typecheck && npm run build
+# 前端类型检查、单元测试与生产构建
+cd web && npm run typecheck && npm run test && npm run build
 
 # 本地集成 / 开发服务启动
 ./start.sh        # 托管 web/dist

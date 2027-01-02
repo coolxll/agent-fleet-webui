@@ -83,7 +83,7 @@ flowchart TD
 ## 🚀 快速上手
 
 ### 环境准备
-- **后端**：Python 3.11+（推荐并经过完整测试的为 Python 3.13），操作系统自带原生 `ssh` 客户端
+- **后端**：Python 3.12+（推荐并经过完整测试的为 Python 3.13），操作系统自带原生 `ssh` 客户端
 - **前端**：Node 20+，npm
 
 ---
@@ -129,24 +129,26 @@ docker compose up -d
 
 ### 3. 手动分步启动
 
+项目提供标准 PEP 621 `pyproject.toml`，支持可编辑安装并自动注册 `agent-fleet` CLI 入口：
+
 ```bash
-# 1. 激活虚拟环境并安装依赖 (Python 3.11+; 推荐 3.13)
-cd backend
-uv venv ../.venv --python 3.13   # 或: python3 -m venv ../.venv
-uv pip install --python ../.venv/bin/python -r requirements.txt
+# 1. 创建虚拟环境并安装依赖 (Python 3.12+; 推荐 3.13)
+uv venv .venv --python 3.13        # 或: python3 -m venv .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+# （或仅安装运行依赖: uv pip install --python .venv/bin/python -r backend/requirements.txt）
 
 # 2. 启动 FastAPI 后端服务
-../.venv/bin/python -m uvicorn agent_fleet.main:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m uvicorn agent_fleet.main:app --host 127.0.0.1 --port 8000
 
 # 3. 编译并启动前端
-cd ../web
-npm install
+cd web
+npm ci
 npm run build      # 静态产物输出至 web/dist
 npm run dev        # 开发者热重载模式
 ```
 
 > **提示**：通过 `./start.sh` 或启动后端服务时，系统会自动完成 SQLite 数据库初始化、历史清单迁移以及本机 Controller 探测，无需在启动前手动运行 CLI 预先同步。启动后直接访问 `http://127.0.0.1:8000` 并在界面点击 **Scan all** 即可。
-> 如需无头模式命令行调试，可随时执行：`PYTHONPATH=backend .venv/bin/python -m agent_fleet.cli --help`。
+> 如需无头模式命令行调试，可随时执行：`.venv/bin/agent-fleet --help` 或 `./scripts/agent-fleet --help`。
 
 ---
 
@@ -164,6 +166,7 @@ cp .env.example .env
 | --- | --- | --- |
 | `AGENT_FLEET_HOST` | `127.0.0.1` | FastAPI 后端服务监听地址 |
 | `AGENT_FLEET_PORT` | `8000` | FastAPI 后端服务 HTTP 端口 |
+| `AGENT_FLEET_CORS_ORIGINS` | `localhost:5173, 127.0.0.1:5173, localhost:4173, localhost:8000` | 允许跨域访问的浏览器 Origin 列表（逗号分隔或 JSON 数组） |
 | `AGENT_FLEET_DATA_DIR` | `data` | 运行时数据存储目录 (数据库、配额凭据、日志) |
 | `AGENT_FLEET_DB_PATH` | `<repo>/data/fleet.db` | SQLite 数据库文件绝对/相对路径 |
 | `AGENT_FLEET_INVENTORY_PATHS` | `["<repo>/inventory.yaml"]` | 主机清单路径列表 (支持逗号分隔或 JSON 数组) |
@@ -297,7 +300,8 @@ cp .env.example .env
 
 系统采用单进程、轻量级异步架构，基于 SQLite 统一收敛全部核心状态与配置真理源。详细架构与实体模型请参阅文档：
 
-- 📐 **[系统分层架构设计](docs/architecture.md)**：数据流向、探针协议通信、纯函数适配器模式与故障隔离。
+- 📐 **[系统分层架构设计](docs/architecture.md)**：数据流向、探针协议通信、纯函数适配器模式、前端轮询与故障隔离。
+- 🗺️ **[模块地图与开发速查](docs/module-map.md)**：重构后的前后端目录职责、门面 + `_hooks.py` 约定以及新增端点/CLI/视图开发食谱。
 - 🗄️ **[系统领域建模与 E-R 实体关系](docs/domain-models.md)**：包含覆盖全部 11 张 SQLite 核心表的 Mermaid E-R 关系图、数据字典、三大业务状态机（Agent 安装、探针采集、任务流转）及面向未来的五大扩展性契约。
 - ⚡ **[Runner Fleet 算力调度运维指南](docs/runner-fleet-guide.md)**：多机长轮询出站、代理共享与多仓库池矩阵。
 - 📑 **[文档索引中心](docs/README.md)**：项目设计规范、需求与调研全景汇总。
@@ -306,20 +310,17 @@ cp .env.example .env
 
 ## 🧪 自动化测试与质量门禁
 
-项目配备了完善的测试套件与持续集成体系：
+项目配备了前后端静态检查、单元测试套件与 CI 门禁体系（`.github/workflows/ci.yml`）：
 
 ```bash
-# 激活虚拟环境或设置 PYTHONPATH
-export PYTHONPATH=backend
+# Python 静态检查（Ruff 护栏）
+.venv/bin/python -m ruff check backend tests scripts
 
-# 运行全量单元测试 (支持多核并发加速)
-.venv/bin/python -m pytest tests/ -n auto --dist=loadscope
+# 运行后端全量单元测试 (支持多核并发加速)
+PYTHONPATH=backend .venv/bin/python -m pytest tests/ -n auto --dist=loadscope
 
-# 前端静态类型检查
-cd web && npm run typecheck
-
-# 前端生产打包构建验证
-cd web && npm run build
+# 前端静态类型检查、Vitest 单元测试与生产构建验证
+cd web && npm run typecheck && npm run test && npm run build
 ```
 
 ---
@@ -327,17 +328,23 @@ cd web && npm run build
 ## 📂 项目工程结构
 
 ```text
-├── backend/agent_fleet/        # 后端核心包 (FastAPI 路由、适配器、探针、服务层)
-│   ├── adapters/              # 各 AI Agent 的专属探测解析适配器
-│   ├── api/                   # RESTful API 路由 (探针、配额、设置中心、工作板)
-│   └── services/              # 扫描引擎、调度器、SSH 客户端、配额同步服务
-├── web/                       # 前端源码 (React 18, TypeScript, Vite)
-│   ├── src/views/             # 页面视图 (Fleet, Matrix, Inspector, Quotas, Tasks, Daemons)
-│   └── src/components/        # 核心 UI 组件与设置弹窗
+├── pyproject.toml             # PEP 621 打包元数据、agent-fleet CLI 入口、pytest 与 ruff 配置
+├── backend/agent_fleet/       # 后端核心包 (FastAPI 路由、适配器、探针、服务层、CLI)
+│   ├── adapters/              # 各 AI Agent 的专属探测解析适配器与统一脱敏出口
+│   ├── api/                   # 模块化领域路由与 routes.py 聚合器
+│   ├── cli_commands/          # 模块化 CLI 子命令实现（cli.py 为兼容门面）
+│   └── services/              # 扫描/调度/配额以及 sessions/usage/delivery/notifications/tasks/actions 子包
+├── web/                       # 前端源码 (React 18, TypeScript, Vite, Vitest)
+│   ├── src/api/               # 领域 API 客户端与类型定义（api.ts 为兼容 barrel）
+│   ├── src/hooks/             # 共享 Hooks（如 usePolling.ts）
+│   ├── src/styles/            # 按原级联顺序拆分的 CSS 分片（styles.css 为入口）
+│   ├── src/views/             # 页面视图及拆分后的子模块目录
+│   ├── src/components/        # 核心 UI 组件、抽屉与设置中心子模块
+│   └── src/__tests__/         # Vitest 单元测试套件
 ├── config/                    # 声明式配置文件 (runner_fleet.yaml 等)
-├── scripts/                   # 运维工具 (manage_runner.sh, teardown_runner.sh 等)
-├── tests/                     # 单元测试与集成测试套件 (426+ 测试用例)
-├── docs/                      # 架构设计、调研与需求文档
+├── scripts/                   # CLI 包装脚本与运维工具 (agent-fleet, manage_runner.sh 等)
+├── tests/                     # 后端单元测试、集成测试与 E2E 套件
+├── docs/                      # 架构设计、模块地图、领域建模、需求与运维文档
 ├── inventory.yaml             # 主机资产清单
 ├── start.sh                   # 单进程生产启动入口
 └── dev.sh                     # 开发者并发热重载入口

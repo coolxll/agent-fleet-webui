@@ -9,14 +9,14 @@ machines reached via standard OpenSSH. It balances two fundamental principles:
 2. **Controlled Remote Write Operations:** explicit, user-initiated operational
    actions:
    - **One-click Agent Upgrades:** binary/package upgrades across runtimes via
-     server-synthesized whitelist commands (`action_service.py`).
+     server-synthesized whitelist commands (`action_service.py` facade over `services/actions/`).
    - **Runner Fleet Lifecycle:** declarative management and process supervision
      of GitHub Actions self-hosted runner slots (`scripts/manage_runner.sh`).
    - **Task Board Dispatch & Handoff:** dispatching coding tasks to remote POSIX
-     runtimes and orchestrating cross-agent session transitions (`task_service.py`).
+     runtimes and orchestrating cross-agent session transitions (`task_service.py` facade over `services/tasks/`).
 
-Requirements it implements: `requirements.md`. Architectural decision records:
-`docs/adr/`.
+Requirements it implements: `requirements.md`. Module directory & extension guide:
+[module-map.md](module-map.md). Architectural decision records: `docs/adr/`.
 
 ## Shape
 
@@ -138,7 +138,7 @@ Statuses are kept separate on purpose:
 While observation scans are read-only, Agent Fleet provides three explicit,
 controlled remote write capabilities:
 
-### 1. One-click Agent Upgrades (`action_service.py`)
+### 1. One-click Agent Upgrades (`action_service.py` / `services/actions/`)
 - **Strict command synthesis:** Zero client-supplied command strings are accepted.
   Upgrade commands are generated entirely server-side from `UPGRADE_RULES` based
   on agent identifier, target platform (POSIX vs Windows PowerShell), and channel
@@ -165,7 +165,7 @@ controlled remote write capabilities:
   (distinguishing `slot-0` from legacy instances) and enforce trailing-slash
   directory boundaries in `pkill` to prevent collateral process kills.
 
-### 3. Task Board Dispatch & Handoff (`task_service.py`)
+### 3. Task Board Dispatch & Handoff (`task_service.py` / `services/tasks/`)
 - **Task & Stage orchestration:** Dispatches coding tasks to remote POSIX runtimes
   hosting Claude Code or Codex.
 - **Working directory verification:** Ensures the target repository exists, checks
@@ -193,15 +193,22 @@ remote execution, and data layers:
    as destination operands while supplying `-o HostName=<address>`, ensuring host-specific
    directives (`IdentityFile`, `ProxyJump`, `CertificateFile`) in `~/.ssh/config`
    remain fully effective.
-4. **API Access Control:** Configurable via `AGENT_FLEET_API_SECRET`:
-   - *Default (Anonymous Read-Only):* Read-only routes are unauthenticated for seamless
-     local loopback developer workflows, while write operations (upgrades, syncs,
-     task dispatch) require Bearer authentication.
-   - *Strict Mode (`AGENT_FLEET_ALLOW_ANONYMOUS_READONLY=false`):* Enforces Bearer
-     token authentication across all API endpoints for exposed or shared network
-     deployments.
-   - *WebUI Bearer Injection:* Frontend requests route through a unified `authFetch`
-     layer with local token persistence and automatic 401 handling.
+4. **API Access Control & CORS:**
+   - *Bearer Authentication (`AGENT_FLEET_API_SECRET`):*
+     - *Default (Anonymous Read-Only):* Read-only routes are unauthenticated for seamless
+       local loopback developer workflows, while write operations (upgrades, syncs,
+       task dispatch) require Bearer authentication.
+     - *Strict Mode (`AGENT_FLEET_ALLOW_ANONYMOUS_READONLY=false`):* Enforces Bearer
+       token authentication across all API endpoints for exposed or shared network
+       deployments.
+     - *WebUI Bearer Injection:* Frontend requests route through a unified `authFetch`
+       layer (`web/src/api/`) with local token persistence and automatic 401 handling.
+   - *CORS Origins (`AGENT_FLEET_CORS_ORIGINS`):* Configured via `Settings` (comma-separated
+     or JSON list), defaulting to local Vite/FastAPI loopback origins (`localhost:5173`,
+     `127.0.0.1:5173`, `localhost:4173`, `localhost:8000`).
+   - *Dynamic Application Version:* FastAPI app version is resolved dynamically at startup
+     via `agent_fleet.version.get_version_info()` (`version.json` → `AGENT_FLEET_VERSION` →
+     `git rev-parse HEAD` → `BASE_VERSION`), eliminating hardcoded release strings.
 
 ### Remote Execution Safety
 1. **Zero Untyped Remote Execution:** The API provides no endpoint for executing
@@ -259,17 +266,65 @@ readable.
 * `services/scheduler.py` runs one loop inside the API process; its state is
   persisted in `app_state` and a due run is skipped while another is active.
 
+## Frontend polling & modular UI architecture
+
+* **Unified polling (`web/src/hooks/usePolling.ts`):** Background UI refresh loops
+  (Task Board, Machines, Attention, active Scans, Quota clocks, active Upgrades)
+  share a zero-dependency `usePolling` hook backed by a pure `createPollingController`
+  scheduler. It enforces an async in-flight overlap guard, pauses timers when the
+  browser tab is hidden (`pauseWhenHidden: true` via `document.visibilityState`),
+  supports `refreshOnVisible`, and cleans up deterministically on unmount.
+* **Domain barrels & CSS cascade partials:** `web/src/api.ts` re-exports modular
+  domain clients under `web/src/api/`, and `web/src/styles.css` imports ordered
+  partials under `web/src/styles/` so Vite preserves the exact cascade order.
+* **Zero-`any` TypeScript contract:** Production frontend code maintains strict
+  typing (`0` `: any` / `as any` outside test files) verified by `tsc -b --noEmit`.
+
+## Quality gates & CI
+
+`.github/workflows/ci.yml` enforces deterministic checks on every push and PR:
+
+* **Backend (`backend` job):** `uv run ruff check backend tests scripts`, parallel
+  `pytest tests/ -n auto --dist=loadscope`, and `tests/test_onboarding_e2e.py`.
+* **Frontend (`frontend` job):** `npm ci`, `npm run typecheck` (`tsc -b --noEmit`),
+  `npm run test` (`vitest run`), and `npm run build` (`tsc -b && vite build`).
+
 ## Layout
 
+> For detailed per-file responsibilities, the Facade + `_hooks.py` monkeypatch pattern,
+> and contributor extension recipes, see [module-map.md](module-map.md).
+
     backend/agent_fleet/
-      inventory/      Ansible (YAML+INI) and project YAML; no auto ssh-config import
+      main.py             FastAPI app factory, dynamic version, CORS, lifespan reconciliation
+      settings.py         AGENT_FLEET_* settings (Pydantic-Settings) & redaction
+      version.py          BASE_VERSION + build/git metadata discovery
+      cli.py              CLI facade entrypoint (PEP 621 `agent-fleet`)
+      cli_commands/       Decomposed CLI subcommands (runtime, fleet, task, ops, backup, parser, common)
+      inventory/          Ansible (YAML+INI) and project YAML; no auto ssh-config import
       remotes/
-        executor.py   Local / SSH / Windows / WSL runners
-        probe.py      POSIX probe script + record parser
-        probe_win.py  PowerShell probe (chunked, base64)
-      adapters/       sanitize, base, and one module per agent
-      services/       scanner, persistence, scan runner, inventory sync,
-                      diff, export, scheduler
-      api/            HTTP routes
-    web/src/          overview, matrix, inspector, compare (Diff.tsx)
-    tests/            fixtures + unit/integration tests
+        executor.py       Local / SSH / Windows / WSL runners
+        ssh.py            OpenSSH argument builder preserving ~/.ssh/config aliases
+        probe.py          POSIX probe script + record parser
+        probe_win.py      PowerShell probe (chunked, base64)
+      adapters/           sanitize, base, registry, and one pure module per agent
+      api/
+        routes.py         Slim router aggregator + backwards-compatible re-exports
+        _shared.py        Shared route serializers and staleness helpers
+        *_routes.py       8 domain routers aggregated via routes.py + 5 standalone routers + auth.py
+      services/
+        sessions/         Multi-host session discovery & transcript parsing (facade: session_service.py)
+        usage/            Magpie + native agent token usage collection (facade: usage_service.py)
+        delivery/         Mac SSOT SHA-locked delivery gate (facade: delivery_service.py)
+        notifications/    Webhook delivery, SSRF guard & outbox (facade: notification_service.py)
+        tasks/            Task board dispatch, handoff & recovery FSM (facade: task_service.py)
+        actions/          Whitelisted remote upgrade synthesis & execution (facade: action_service.py)
+        *.py              scanner, persist, scan_service, scheduler, diff, export, quotas, backup/restore
+    web/src/
+      api.ts & api/       Thin compatibility barrel + modular domain API clients & types
+      styles.css & styles/ Ordered CSS cascade partials
+      hooks/usePolling.ts Shared overlap-guarded, visibility-aware polling hook
+      views/              Overview, Matrix, Inspector, Diff, Quotas, Paseo + decomposed
+                          taskBoard/, daemons/, machines/, usage/, sessions/, agents/
+      components/         Shared drawers/modals + decomposed toolCall/, settings/
+      __tests__/          Vitest unit test suites (API, i18n locales, polling, view helpers, XML)
+    tests/                Backend fixtures + pytest unit/integration/E2E suites
