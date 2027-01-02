@@ -24,7 +24,7 @@ Supported targets: macOS, Linux, Windows (PowerShell) and WSL distros,
 reached through your existing SSH configuration. The machine list itself comes
 only from inventory files; `~/.ssh/config` is not imported automatically.
 
-Requirements: Python 3.11+ (Python 3.13 is tested and recommended), Node 20+, and the `ssh` client on the controller.
+Requirements: Python 3.12+ (Python 3.13 is tested and recommended), Node 20+, and the `ssh` client on the controller.
 
 ## Quick start
 
@@ -79,31 +79,31 @@ The WebUI will be accessible at `http://localhost:8000`. The container:
 
 ### Manual step-by-step setup
 
-The backend and CLI import the `agent_fleet` package, so run them from
-`backend/` (or from the repo root with `PYTHONPATH=backend` in front).
+The repository ships a PEP 621 `pyproject.toml` that installs the `agent_fleet`
+package and exposes the `agent-fleet` CLI command directly (alternatively, you
+can run from `backend/` or prefix commands with `PYTHONPATH=backend`).
 
     # from the repo root
-    cd backend
-    uv venv ../.venv --python 3.13   # or: python3 -m venv ../.venv (Python 3.11+)
-    uv pip install --python ../.venv/bin/python -r requirements.txt
+    uv venv .venv --python 3.13        # or: python3 -m venv .venv (Python 3.12+)
+    uv pip install --python .venv/bin/python -e ".[dev]"
+    # (or runtime deps only: uv pip install --python .venv/bin/python -r backend/requirements.txt)
 
     # backend (proxied by the dev UI; serves the built UI when web/dist exists)
-    ../.venv/bin/python -m uvicorn agent_fleet.main:app --host 127.0.0.1 --port 8000
-    # (or, from the repo root: PYTHONPATH=backend .venv/bin/python -m uvicorn agent_fleet.main:app)
+    .venv/bin/python -m uvicorn agent_fleet.main:app --host 127.0.0.1 --port 8000
 
     # frontend development, or build it and open http://127.0.0.1:8000
-    cd ../web
-    npm install
+    cd web
+    npm ci
     npm run dev        # http://localhost:5173 local-only; set FRONTEND_HOST=<ip> to expose
     npm run build      # writes web/dist, served by the backend
 
 When starting via `./start.sh` or launching the backend service, initialization (database setup, inventory migration, and local controller discovery) happens automatically. Open the WebUI at `http://127.0.0.1:8000` and click **Scan all** to trigger fleet discovery.
 
-Optional: the CLI is also available for headless management (from `backend/`):
+Optional: the CLI is available via `.venv/bin/agent-fleet` (after editable install) or `./scripts/agent-fleet`:
 
-    ../.venv/bin/python -m agent_fleet.cli sync              # reload inventory
-    ../.venv/bin/python -m agent_fleet.cli runtimes          # list what was found
-    ../.venv/bin/python -m agent_fleet.cli scan --host <name> # probe one machine
+    ./scripts/agent-fleet sync              # reload inventory
+    ./scripts/agent-fleet runtimes          # list what was found
+    ./scripts/agent-fleet scan --host <name> # probe one machine
 
 ## Where the machine list comes from
 
@@ -396,6 +396,7 @@ Settings defined in `.env` are automatically loaded on startup (prefixed with `A
 | --- | --- | --- |
 | `AGENT_FLEET_HOST` | `127.0.0.1` | server bind host address |
 | `AGENT_FLEET_PORT` | `8000` | server HTTP port |
+| `AGENT_FLEET_CORS_ORIGINS` | `localhost:5173, 127.0.0.1:5173, localhost:4173, localhost:8000` | allowed browser CORS origins (comma-separated or JSON list) |
 | `AGENT_FLEET_DATA_DIR` | `<repo>/data` | runtime data directory (database, quota tokens, logs) |
 | `AGENT_FLEET_DB_PATH` | `<repo>/data/fleet.db` | SQLite database file location |
 | `AGENT_FLEET_INVENTORY_PATHS` | `["<repo>/inventory.yaml"]` | inventory files/dirs (comma-separated or JSON list) |
@@ -438,35 +439,45 @@ agent-fleet rejects the credential. Runs every 6h via the Hermes cron job
 Overrides: `TRAE_AUTH_SSH`, `TRAE_AUTH_PATH`, `AGENT_FLEET_API`,
 `TRAE_SYNC_STATE`, `TRAE_SYNC_MIN_HOURS`.
 
-## Tests
+## Tests & quality checks
 
-    # Fast multi-worker execution via pytest-xdist:
-    .venv/bin/python -m pytest tests/ -n auto --dist=loadscope
+    # Backend Ruff lint guardrails:
+    .venv/bin/python -m ruff check backend tests scripts
 
-426+ tests: adapters against fixtures (installed / absent / config-only /
+    # Backend unit & integration tests (multi-worker via pytest-xdist):
+    PYTHONPATH=backend .venv/bin/python -m pytest tests/ -n auto --dist=loadscope
+
+    # Frontend typecheck, Vitest unit tests, and production build:
+    cd web && npm run typecheck && npm run test && npm run build
+
+Backend covers adapters against fixtures (installed / absent / config-only /
 missing / malformed / unreadable), the sanitizer, the probe protocol,
 all three inventory formats, timeout and connection-failure handling,
 concurrency, last-known-good retention, diff, scope precedence, scheduler and
-export, quota authentication settings, runner fleet management, plus the HTTP API.
+export, quota authentication settings, runner fleet management, plus the HTTP API
+and CLI. Frontend Vitest suites cover API client auth/error handling, `usePolling`,
+i18n locale parity, XML deconstruction, and view helpers.
 
-Run from the repo root, as shown above.
+Run backend commands from the repo root, and frontend commands from `web/`.
 
 ## Architecture & Domain Models
 
-Detailed architecture, entity relationship modeling, and design contracts:
-* **[System Architecture](docs/architecture.md)**: Process model, remote probe execution protocol, and failure isolation.
+Detailed architecture, module layout, entity relationship modeling, and design contracts:
+* **[System Architecture](docs/architecture.md)**: Process model, remote probe execution protocol, polling model, and failure isolation.
+* **[Module Map & Dev Guide](docs/module-map.md)**: Modular backend/frontend layout, Facade + `_hooks.py` conventions, and contributor recipes.
 * **[Domain Models & E-R Diagram](docs/domain-models.md)**: Complete Mermaid E-R entity model covering all 11 SQLite tables, data dictionary, lifecycle state machines, and five extensibility contracts.
 * **[Runner Fleet Operations Guide](docs/runner-fleet-guide.md)**: Multi-host GitHub Actions runner orchestration, proxy sharing, and pool reconciliation.
 * **[Documentation Hub](docs/README.md)**: Full index of research, requirements, and specifications.
 
 ## Repo layout
 
-    backend/agent_fleet/   inventory, remotes (ssh/wsl/powershell), adapters, services, api
-    web/src/               overview, matrix, inspector, compare, quotas, tasks, daemons
+    pyproject.toml         PEP 621 package metadata, `agent-fleet` CLI entrypoint, pytest & ruff config
+    backend/agent_fleet/   inventory, remotes (ssh/wsl/powershell), adapters, modular services, api routers, cli_commands
+    web/src/               api/, styles/, hooks/usePolling.ts, modular views & components, __tests__/ (Vitest)
     config/                declarative configuration (runner_fleet.yaml)
-    scripts/               maintenance & fleet tools (manage_runner.sh, sync_trae_credential.py)
+    scripts/               CLI wrapper & fleet tools (agent-fleet, manage_runner.sh, sync_trae_credential.py)
     tests/fixtures/        real-shaped agent configs including fake credentials
-    docs/                  architecture, domain-models, requirements, runner-fleet-guide
+    docs/                  architecture, module-map, domain-models, requirements, runner-fleet-guide
     inventory.yaml         your fleet (kind hints + WSL distros)
 
 ## Adding an agent

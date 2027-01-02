@@ -48,7 +48,7 @@
    - 实际改动文件与关键行为差异；
    - 自动化测试与 CI 状态（本地执行命令与输出日志）；
    - 风险、兼容性与回滚方案。
-4. **门禁与测试**：提交前必须通过 `ruff check`、全量后端单元测试与前端类型检查；严禁虚报测试状态。
+4. **门禁与测试**：提交前必须通过 `ruff check`、全量后端单元测试以及前端 `npm run typecheck && npm run test && npm run build`；严禁虚报测试状态。
 
 ### 1.4 合并后检查与收口
 - **逐条核验**：确认代码合入 `main` 后，核对关联 Issue 是否如期关闭。
@@ -95,7 +95,7 @@
 
 ### 2.4 主 Agent 闭环交付职责
 - 统一 Review 各子任务 Diff，确认无冗余与越界改动；
-- 在主工作区运行全量门禁（`ruff check` + Backend `pytest` + Web `typecheck`）；
+- 在主工作区运行全量门禁（`ruff check` + Backend `pytest` + Web `npm run typecheck && npm run test && npm run build`）；
 - 统一组织 Git Commit，按需刷新验证服务。
 
 ### 2.5 Git Worktree 管理原则（用完即清，强制）
